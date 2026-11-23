@@ -31,11 +31,34 @@ static ASTNode* find_class_in_node(ASTNode* node, Symbol* name)
     return NULL;
 }
 
-static ASTNode* find_class_ast(Symbol* name)
+static ASTNode* find_class_in_node_by_cid(Compiler* c, ASTNode* node, const char* file, Symbol* target_cid)
 {
-    if (name == NULL) return NULL;
+    if (node == NULL || target_cid == NULL) return NULL;
+    if (node->kind == AST_STMT) {
+        ASTNode* found = find_class_in_node_by_cid(c, node->stmt.left, file, target_cid);
+        if (found != NULL) return found;
+        return find_class_in_node_by_cid(c, node->stmt.right, file, target_cid);
+    }
+    if (node->kind == AST_CLASS_DEF) {
+        ASTNode* class_node = node->class_def.klass;
+        Symbol* class_name = class_node->klass.classname->identifier.name;
+        const char* src_file = node->loc.filename ? node->loc.filename : file;
+
+        char cid_buf[PATH_MAX];
+        make_canonical_id(c->project_dir, src_file, class_name->chars, is_builtin(class_name), cid_buf, sizeof(cid_buf));
+        if (intern_cstr(cid_buf) == target_cid) {
+            return node;
+        }
+    }
+    return NULL;
+}
+
+static ASTNode* find_class_ast(Compiler* c, ClassDef* target_klass)
+{
+    if (target_klass == NULL || target_klass->canonical_id == NULL) return NULL;
     for (int index = 0; index < parsed_cd_count; index++) {
-        ASTNode* found = find_class_in_node(parsed_cd[index], name);
+        if (parsed_cd[index] == NULL) continue;
+        ASTNode* found = find_class_in_node_by_cid(c, parsed_cd[index], parsed_cd[index]->loc.filename, target_klass->canonical_id);
         if (found != NULL) return found;
     }
     return NULL;
@@ -441,11 +464,13 @@ static ObjFunction* create_default_init_function(Compiler* c, ClassDef* klass)
     init_chunk(chunk);
 
     if (klass->superclass != NULL) {
-        Value super_init_val;
-        if (find_method(klass->superclass, sym_init, &super_init_val)) {
+        int vtable_idx = get_vtable_index(klass->superclass, sym_init);
+        if (vtable_idx != -1) {
             write_chunk(chunk, make_inst(OP_GET_LOCAL, 0));
-            uint32_t fn_const = add_constant(chunk, super_init_val);
-            write_chunk(chunk, make_super_call_inst(0, (uint16_t)fn_const));
+            Symbol* super_cid = klass->superclass->canonical_id ? klass->superclass->canonical_id : klass->superclass->name;
+            ObjCallSite* cs = new_call_site(klass->superclass->name, super_cid, (uint16_t)vtable_idx);
+            uint32_t cs_const = add_constant(chunk, make_obj((Obj*)cs));
+            write_chunk(chunk, make_super_call_inst(0, (uint16_t)cs_const));
             write_chunk(chunk, make_inst(OP_POP, 0));
         }
     }
@@ -465,11 +490,13 @@ static ObjFunction* create_default_destroy_function(Compiler* c, ClassDef* klass
     init_chunk(chunk);
 
     if (klass->superclass != NULL) {
-        Value super_destroy_val;
-        if (find_method(klass->superclass, sym_destroy, &super_destroy_val)) {
+        int vtable_idx = get_vtable_index(klass->superclass, sym_destroy);
+        if (vtable_idx != -1) {
             write_chunk(chunk, make_inst(OP_GET_LOCAL, 0));
-            uint32_t fn_const = add_constant(chunk, super_destroy_val);
-            write_chunk(chunk, make_super_call_inst(0, (uint16_t)fn_const));
+            Symbol* super_cid = klass->superclass->canonical_id ? klass->superclass->canonical_id : klass->superclass->name;
+            ObjCallSite* cs = new_call_site(klass->superclass->name, super_cid, (uint16_t)vtable_idx);
+            uint32_t cs_const = add_constant(chunk, make_obj((Obj*)cs));
+            write_chunk(chunk, make_super_call_inst(0, (uint16_t)cs_const));
             write_chunk(chunk, make_inst(OP_POP, 0));
         }
     }
@@ -585,7 +612,7 @@ static void compile_class_members(Compiler* c, ClassDef* klass, ASTNode* node)
             }
 
             if (from_class && from_class->state != CLASS_STATE_COMPILED) {
-                ASTNode* from_ast = find_class_ast(from_name);
+                ASTNode* from_ast = find_class_ast(c, from_class);
                 if (from_ast != NULL) {
                     compile_foreign_class_ast(c, from_ast);
                 }
@@ -750,7 +777,7 @@ static void compile_class_members(Compiler* c, ClassDef* klass, ASTNode* node)
             }
 
             if (from_class && from_class->state != CLASS_STATE_COMPILED) {
-                ASTNode* from_ast = find_class_ast(from_name);
+                ASTNode* from_ast = find_class_ast(c, from_class);
                 if (from_ast != NULL) {
                     compile_foreign_class_ast(c, from_ast);
                 }
@@ -1105,7 +1132,7 @@ void declare_class_signatures(Compiler* c, ASTNode* node)
 
     // 1. 親クラスがまだ第3パス未完了なら先に実行してレイアウトを確定させる
     if (klass->superclass != NULL && klass->superclass->vtable_count == 0) {
-        ASTNode* super_ast = find_class_ast(klass->superclass->name);
+        ASTNode* super_ast = find_class_ast(c, klass->superclass);
         if (super_ast != NULL) {
             declare_class_signatures(c, super_ast);
         }
@@ -1115,14 +1142,14 @@ void declare_class_signatures(Compiler* c, ASTNode* node)
     for (int i = 0; i < klass->interface_count; i++) {
         ClassDef* iface = klass->interfaces[i];
         if (iface != NULL && iface->vtable_count == 0) {
-            ASTNode* iface_ast = find_class_ast(iface->name);
+            ASTNode* iface_ast = find_class_ast(c, iface);
             if (iface_ast != NULL) declare_class_signatures(c, iface_ast);
         }
     }
     for (int i = 0; i < klass->delegate_count; i++) {
         ClassDef* del_klass = klass->delegates[i];
         if (del_klass != NULL && del_klass->vtable_count == 0) {
-            ASTNode* del_ast = find_class_ast(del_klass->name);
+            ASTNode* del_ast = find_class_ast(c, del_klass);
             if (del_ast != NULL) declare_class_signatures(c, del_ast);
         }
     }
@@ -1220,7 +1247,7 @@ void compile_class_body(Compiler* c, ASTNode* node)
     klass->state = CLASS_STATE_COMPILING;
 
     if (klass->superclass != NULL && klass->superclass->state != CLASS_STATE_COMPILED) {
-        ASTNode* super_ast = find_class_ast(klass->superclass->name);
+        ASTNode* super_ast = find_class_ast(c, klass->superclass);
         if (super_ast != NULL) {
             compile_foreign_class_ast(c, super_ast);
         }
@@ -1230,7 +1257,7 @@ void compile_class_body(Compiler* c, ASTNode* node)
         ClassDef* iface = klass->interfaces[i];
         if (iface == NULL) continue;
         if (iface->state != CLASS_STATE_COMPILED) {
-            ASTNode* iface_ast = find_class_ast(iface->name);
+            ASTNode* iface_ast = find_class_ast(c, iface);
             if (iface_ast != NULL) {
                 compile_foreign_class_ast(c, iface_ast);
             }
@@ -1292,7 +1319,7 @@ void compile_class_body(Compiler* c, ASTNode* node)
         if (del_klass == NULL) continue;
         
         if (del_klass->state != CLASS_STATE_COMPILED) {
-            ASTNode* del_ast = find_class_ast(del_klass->name);
+            ASTNode* del_ast = find_class_ast(c, del_klass);
             if (del_ast != NULL) {
                 compile_foreign_class_ast(c, del_ast);
             }
@@ -1415,8 +1442,9 @@ void compile_class_body(Compiler* c, ASTNode* node)
     if (had_compile_error) return;
 
     if (!is_builtin(class_name)) {
+        Symbol* global_sym = klass->canonical_id ? klass->canonical_id : class_name;
         uint32_t class_const_idx = add_constant(c->chunk, make_obj((Obj*)klass));
-        uint32_t name_sym_idx = add_constant(c->chunk, make_obj((Obj*)class_name));
+        uint32_t name_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
         
         emit_inst(c, OP_CONSTANT, class_const_idx);
         emit_inst(c, OP_SET_GLOBAL, name_sym_idx);
@@ -1533,7 +1561,6 @@ ClassDef* resolve_class_from_file(Compiler* c, const char* file_path)
     }
 
     ASTNode* ast = find_class_in_node(file_ast, class_sym);
-    if (!ast) ast = find_class_ast(class_sym);
     if (ast) {
         const char* saved_filename = c->filename;
         Table* saved_bindings      = c->class_bindings;

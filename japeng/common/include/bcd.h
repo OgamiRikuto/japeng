@@ -6,7 +6,7 @@
 #include <stdbool.h>
 
 #define BCD_MAGIC "JPEN"
-#define BCD_VERSION 2
+#define BCD_VERSION 3
 #define BCD_MAX_SOURCE_NAME 64
 
 typedef enum {

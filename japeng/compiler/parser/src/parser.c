@@ -711,17 +711,28 @@ ASTNode* parse_unary(Parser* p)
 {
     if (check(p, SP_IDENTIFIER)) {
         Token op_tok = peek(p, 0);
-        if (op_tok.symbol == sym_not || op_tok.symbol == sym_bnot) {
+        if (op_tok.symbol == sym_not || op_tok.symbol == sym_bnot ||
+            op_tok.symbol == sym_minus || op_tok.symbol == sym_plus) {
             advance(p);
             Location op_loc = op_tok.loc;
 
             ASTNode* operand = parse_unary(p);
-            ASTNode* op_node = create_identifier_node(op_tok.symbol);
-            op_node->loc = op_loc;
+            if (op_tok.symbol == sym_plus) {
+                return operand;
+            }
+            if (op_tok.symbol == sym_minus && operand != NULL && operand->kind == AST_LITERAL &&
+               (operand->literal.kind == TOKEN_INTEGER || operand->literal.kind == TOKEN_FLOAT)) {
+                char buf[1024];
+                snprintf(buf, sizeof(buf), "-%s", operand->literal.raw->chars);
+                Symbol* neg_raw = new_string(buf, (int)strlen(buf));
+                ASTNode* lit = create_literal_node(operand->literal.kind, neg_raw);
+                lit->loc = op_loc;
+                return lit;
+            }
 
-            ASTNode* send = create_send_node(operand, op_node, NULL);
-            send->loc = op_loc;
-            return send;
+            ASTNode* unary = create_unary_node(op_tok.symbol, operand);
+            unary->loc = op_loc;
+            return unary;
         }
     }
 
@@ -743,7 +754,7 @@ ASTNode* parse_expression(Parser* p)
         ASTNode* op_node = create_identifier_node(op_sym);
         op_node->loc = op_tok.loc;
 
-        ASTNode* right = parse_message(p);
+        ASTNode* right = parse_unary(p);
         
         ASTNode* send = create_send_node(left, op_node, right);
         send->loc = op_tok.loc;
@@ -970,26 +981,24 @@ ASTNode* parse_primary(Parser* p)
     // 1. 単項演算子: -, +, ~, !
     if (check(p, SP_IDENTIFIER)) {
         Token op_tok = peek(p, 0);
-        if (op_tok.symbol == sym_minus || op_tok.symbol == sym_plus) {
-            advance(p);
-            ASTNode* operand = parse_primary(p);
+        advance(p);
+        ASTNode* operand = parse_primary(p);
 
-            if (op_tok.symbol == sym_minus) {
-                if (operand->kind == AST_LITERAL && 
-                   (operand->literal.kind == TOKEN_INTEGER || operand->literal.kind == TOKEN_FLOAT)) {
-                    char buf[1024];
-                    snprintf(buf, sizeof(buf), "-%s", operand->literal.raw->chars);
-                    Symbol* neg_raw = new_string(buf, (int)strlen(buf));
-                    node = create_literal_node(operand->literal.kind, neg_raw);
-                } else {
-                    ASTNode* zero = create_literal_node(TOKEN_INTEGER, new_string("0", 1));
-                    node = create_send_node(zero, create_identifier_node(sym_minus), operand);
-                }
-            } else if (op_tok.symbol == sym_plus) {
-                node = operand;
+        if (op_tok.symbol == sym_minus) {
+            if (operand->kind == AST_LITERAL && 
+               (operand->literal.kind == TOKEN_INTEGER || operand->literal.kind == TOKEN_FLOAT)) {
+                char buf[1024];
+                snprintf(buf, sizeof(buf), "-%s", operand->literal.raw->chars);
+                Symbol* neg_raw = new_string(buf, (int)strlen(buf));
+                node = create_literal_node(operand->literal.kind, neg_raw);
+            } else {
+                ASTNode* zero = create_literal_node(TOKEN_INTEGER, new_string("0", 1));
+                node = create_send_node(zero, create_identifier_node(sym_minus), operand);
             }
-            return node;
+        } else if (op_tok.symbol == sym_plus) {
+            node = operand;
         }
+        return node;
     }
 
     // 2. リテラル
@@ -1212,6 +1221,7 @@ ASTNode* parse_list_literal(Parser* p)
 
     return create_list_literal_node(elements);
 }
+
 extern int yycolumn;
 // Bison 互換エントリポイント (parse.c からそのまま呼ばれる)
 int yyparse(void) {

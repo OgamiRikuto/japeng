@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <ctype.h>
+#include <limits.h>
 
 static bool native_string_init(VM* vm, uint8_t arg_count)
 {
@@ -168,6 +170,66 @@ static bool native_string_toString(VM* vm, uint8_t arg_count) {
     return true;
 }
 
+static bool native_string_toInteger(VM* vm, uint8_t arg_count) {
+    if (arg_count != 0) {
+        error_runtime(ERR_WRONG_ARG_COUNT, 0, arg_count);
+        return false;
+    }
+
+    Value receiver = pop(vm);
+    ObjString* string = (ObjString*)as_obj(receiver);
+
+    const char* str = string_chars(string);
+    size_t len = string->length;
+
+    // 前後の空白を除外
+    size_t start = 0;
+    size_t end = len;
+
+    while (start < end && isspace((unsigned char)str[start])) {
+        start++;
+    }
+
+    while (end > start && isspace((unsigned char)str[end - 1])) {
+        end--;
+    }
+
+    // 空文字列
+    if (start == end) {
+        error_runtime(ERR_NON_NUMERIC_OPERATION, "toInteger", "Empty String");
+        return false;
+    }
+
+    // 符号を確認
+    size_t digit_start = start;
+
+    if (str[digit_start] == '+' || str[digit_start] == '-') {
+        digit_start++;
+    }
+
+    // 数字が存在しない
+    if (digit_start == end) {
+        error_runtime(ERR_NON_NUMERIC_OPERATION, "toInteger", "Invalid Integer");
+        return false;
+    }
+
+    // 全文字が数字であることを確認
+    for (size_t i = digit_start; i < end; i++) {
+        if (str[i] < '0' || str[i] > '9') {
+            error_runtime(ERR_NON_NUMERIC_OPERATION, "toInteger", "Invalid Integer");
+            return false;
+        }
+    }
+
+    // BigIntegerに変換
+    BigInteger* bi = new_bi_from_string(str + start, end - start);
+
+    // SmallIntegerに収まる場合は自動降格
+    push(vm, bi_to_value_and_demote(bi));
+
+    return true;
+}
+
 void setup_string(VM* vm)
 {
     vm->class_string = vm_new_class(sym_String, vm->class_object);
@@ -178,6 +240,7 @@ void setup_string(VM* vm)
     vm_define_native(vm->class_string, "split",  native_string_split);
     vm_define_native(vm->class_string, "trim",   native_string_trim);
     vm_define_native(vm->class_string, "toString", native_string_toString);
+    vm_define_native(vm->class_string, "toInteger", native_string_toInteger);
 
     table_set(vm->globals, sym_String, make_obj((Obj*)vm->class_string));
 }

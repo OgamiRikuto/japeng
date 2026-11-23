@@ -1,0 +1,16 @@
+キュー型: Queue
+
+キュー : queue
+先頭: head
+最後尾: tail
+要素数: count
+容量: capacity
+
+初期化: init
+追加: push
+取り出す: pop
+覗き見る: peek
+長さ: length
+空か: isEmpty
+リサイズ: resize
+反復子: iterator

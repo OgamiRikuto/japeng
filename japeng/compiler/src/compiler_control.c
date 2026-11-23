@@ -549,8 +549,11 @@ static void emit_call_on_receiver(Compiler* c, ClassDef* rec_class, ClassDef* fa
     int iface_midx = fallback_iface ? get_vtable_index(fallback_iface, method_name) : 0;
     if (iface_midx == -1) iface_midx = 0;
 
-    Symbol* iface_sym = fallback_iface ? fallback_iface->name : intern_cstr("Iterable");
-    ObjCallSite* cs = new_call_site(iface_sym, (uint16_t)iface_midx);
+    Symbol* iface_sym = fallback_iface ? fallback_iface->name : sym_Iterable;
+    Symbol* iface_cid = (fallback_iface && fallback_iface->canonical_id)
+                        ? fallback_iface->canonical_id
+                        : intern_cstr("builtin::Iterable");
+    ObjCallSite* cs = new_call_site(iface_sym, iface_cid, (uint16_t)iface_midx);
     uint32_t cs_idx = add_constant(c->chunk, make_obj((Obj*)cs));
     emit_inst(c, OP_IMPL_SEND, make_call_operand(0, (uint16_t)cs_idx));
 }
@@ -881,7 +884,11 @@ void emit_close_resource(Compiler* c, int slot)
     int iface_midx = close_iface ? get_vtable_index(close_iface, sym_close) : 0;
     if (iface_midx == -1) iface_midx = 0;
 
-    ObjCallSite* cs = new_call_site(sym_Close, (uint16_t)iface_midx);
+    Symbol* iface_sym = close_iface ? close_iface->name : sym_Close;
+    Symbol* iface_cid = (close_iface && close_iface->canonical_id)
+                        ? close_iface->canonical_id
+                        : intern_cstr("builtin::Close");
+    ObjCallSite* cs = new_call_site(iface_sym, iface_cid, (uint16_t)iface_midx);
     uint32_t cs_idx = add_constant(c->chunk, make_obj((Obj*)cs));
 
     emit_inst(c, OP_IMPL_SEND, make_call_operand(0, (uint16_t)cs_idx));

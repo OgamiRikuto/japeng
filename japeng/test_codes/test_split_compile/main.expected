@@ -1,0 +1,4 @@
+[EXIT: OK]
+CoreShape(weight=42)
+Base(id=100)
+UiShape(Button, size=12)

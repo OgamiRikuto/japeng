@@ -26,6 +26,7 @@
 入れ替え: swap
 マップ: map
 文字列化: toString
+整数化: toInteger
 閉じる: close
 
 反復可能型: Iterable

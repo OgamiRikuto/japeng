@@ -214,6 +214,10 @@ ASTNode* fix_precedence(ASTNode* node)
             node->construct.class_node = fix_precedence(node->construct.class_node);
             node->construct.args = fix_precedence(node->construct.args);
             break;
+        
+        case AST_UNARY:
+            node->unary.operand = fix_precedence(node->unary.operand);
+            break;
 
         // 葉ノード（リテラル、識別子、break/continue など）は何もしない
         case AST_LITERAL:
@@ -331,6 +335,22 @@ ASTNode* fold_constants(ASTNode* node)
             node->construct.class_node = fold_constants(node->construct.class_node);
             node->construct.args = fold_constants(node->construct.args);
             break;
+
+        case AST_UNARY: {
+            node->unary.operand = fold_constants(node->unary.operand);
+            ASTNode* opnd = node->unary.operand;
+            if (node->unary.op == sym_minus && opnd != NULL && opnd->kind == AST_LITERAL &&
+               (opnd->literal.kind == TOKEN_INTEGER || opnd->literal.kind == TOKEN_FLOAT)) {
+                char buf[1024];
+                snprintf(buf, sizeof(buf), "-%s", opnd->literal.raw->chars);
+                Symbol* neg_raw = new_string(buf, (int)strlen(buf));
+                ASTNode* lit = create_literal_node(opnd->literal.kind, neg_raw);
+                lit->loc = node->loc;
+                return lit;
+            }
+            break;
+        }
+            
         default:
             break;
     }

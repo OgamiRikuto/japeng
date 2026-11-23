@@ -3,18 +3,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static int compile_args(Compiler* c, ASTNode* arg_node)
-{
-    if (arg_node == NULL) return 0;
-    if (arg_node->kind == AST_STMT) {
-        int count = 0;
-        if (arg_node->stmt.left) count += compile_args(c, arg_node->stmt.left);
-        if (arg_node->stmt.right) count += compile_args(c, arg_node->stmt.right);
-        return count;
-    }
-    compile(c, arg_node);
-    return 1;
-}
+// static int compile_args(Compiler* c, ASTNode* arg_node)
+// {
+//     if (arg_node == NULL) return 0;
+//     if (arg_node->kind == AST_STMT) {
+//         int count = 0;
+//         if (arg_node->stmt.left) count += compile_args(c, arg_node->stmt.left);
+//         if (arg_node->stmt.right) count += compile_args(c, arg_node->stmt.right);
+//         return count;
+//     }
+//     compile_expression(c, arg_node);
+//     return 1;
+// }
 
 void collect_identifiers(ASTNode* node, ASTNode** list, int* count) 
 {
@@ -275,7 +275,11 @@ void compile_var_decl(Compiler* c, ASTNode* node)
         } else if (type_name == sym_Function || type_name == sym_Auto || is_type_param) {
             emit_constant(c, make_nil());
         } else {
-            uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)type_name));
+            ClassDef* resolved_k = resolve_class(c, type_name);
+            Symbol* global_sym = (resolved_k && resolved_k->canonical_id)
+                                 ? resolved_k->canonical_id
+                                 : type_name;
+            uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
             emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
             emit_inst(c, OP_NEW_INSTANCE, 0);
         }
@@ -422,7 +426,10 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                     int static_idx = find_static_field_index(c->current_class, target_name);
                     if (static_idx != -1) {
                         FieldInfo f_info = c->current_class->static_field_infos[static_idx];
-                        uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)c->current_class->name));
+                        Symbol* global_sym = c->current_class->canonical_id
+                                             ? c->current_class->canonical_id
+                                             : c->current_class->name;
+                        uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
                         emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
 
                         TypeInfo* actual_type = compile_expression(c, exprs[i]);
@@ -683,7 +690,8 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         }
 
         // 1. クラスをロードしてインスタンス生成
-        uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)type_name));
+        Symbol* global_sym = klass->canonical_id ? klass->canonical_id : klass->name;
+        uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
         emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
         emit_inst(c, OP_NEW_INSTANCE, 0);
 
@@ -834,7 +842,10 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                 FieldInfo f_info = c->current_class->static_field_infos[static_idx];
 
                 // クラスオブジェクトをスタックに積む -> 右辺値を積む -> OP_SET_STATIC
-                uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)c->current_class->name));
+                Symbol* global_sym = c->current_class->canonical_id
+                                     ? c->current_class->canonical_id
+                                     : c->current_class->name;
+                uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
                 emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
 
                 TypeInfo* val_type = compile_expression(c, node->send.args);
@@ -921,27 +932,55 @@ void compile_mesage_send(Compiler* c, ASTNode* node, Symbol* msg)
         }
 
         ClassDef* superclass = c->current_class->superclass;
-        Value method_val;
+        TypeInfo* formal_fn_type = find_method_type(superclass, msg);
+        int vtable_idx = get_vtable_index(superclass, msg);
 
-        // ★ 2. コンパイル時に親クラスからメソッドを特定！
-        if (!find_method(superclass, msg, &method_val)) {
-            error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars);
+        if (formal_fn_type == NULL || vtable_idx == -1) {
+            error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, superclass->name->chars);
             emit_constant(c, make_nil());
             return;
         }
 
-        // ★ 3. レシーバとして「現在の self (子インスタンス)」を積む
+        // 引数の収集と個数チェック
+        ASTNode* args[16];
+        int actual_argc = 0;
+        collect_args(node->send.args, args, &actual_argc, 16);
+
+        int min_argc = formal_fn_type->min_param_count;
+        int max_argc = formal_fn_type->param_count;
+        if (actual_argc < min_argc || actual_argc > max_argc) {
+            if (min_argc == max_argc) {
+                error_compile(node, ERR_METHOD_ARITY_MISMATCH, msg->chars, max_argc, actual_argc);
+            } else {
+                error_compile(node, ERR_METHOD_ARITY_RANGE, msg->chars, min_argc, max_argc, actual_argc);
+            }
+            emit_constant(c, make_nil());
+            return;
+        }
+
+        // レシーバとして「現在の self (子インスタンス)」を積む
         emit_load_self(c);
 
-        // ★ 4. 引数をスタックに積む
-        int argc = compile_args(c, node->send.args);
+        // 実引数の評価と型チェック
+        for (int i = 0; i < actual_argc; i++) {
+            TypeInfo* arg_type = compile_expression(c, args[i]);
+            TypeInfo* expected_type = formal_fn_type->type_args[i];
+            if (expected_type != NULL && !is_assignable(c, expected_type, arg_type)) {
+                error_compile(args[i], ERR_METHOD_ARG_TYPE_MISMATCH, msg->chars, i + 1,
+                              type_to_string(expected_type), type_to_string(arg_type));
+            }
+        }
+        for (int i = actual_argc; i < max_argc; i++) {
+            emit_constant(c, formal_fn_type->default_values[i]);
+        }
 
-        // ★ 5. 見つかった関数を定数テーブルに置き、直接呼び出し命令を吐く！
-        uint32_t fn_const = add_constant(c->chunk, method_val);
-        emit_inst(c, OP_SUPER_CALL, make_call_operand((uint8_t)argc, (uint16_t)fn_const));
+        // 親クラスの戸籍ID + vtable スロット番号で OP_SUPER_CALL を発行
+        Symbol* super_cid = superclass->canonical_id ? superclass->canonical_id : superclass->name;
+        ObjCallSite* cs = new_call_site(superclass->name, super_cid, (uint16_t)vtable_idx);
+        uint32_t cs_idx = add_constant(c->chunk, make_obj((Obj*)cs));
+        emit_inst(c, OP_SUPER_CALL, make_call_operand((uint8_t)max_argc, (uint16_t)cs_idx));
         return;
     }
 
     compile_expression(c, node);
-
 }

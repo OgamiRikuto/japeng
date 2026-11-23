@@ -1,0 +1,15 @@
+class Shape based Object:
+    label: String;
+    size: Integer;
+
+    init: Function = [
+        arg lbl: String, sz: Integer;
+        label = lbl;
+        size = sz;
+    ];
+
+    render: Function = [
+        ret String;
+        return "UiShape({label}, size={size})";
+    ];
+

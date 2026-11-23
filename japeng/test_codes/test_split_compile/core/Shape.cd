@@ -1,0 +1,13 @@
+class Shape based Base:
+    weight: Integer;
+
+    init: Function = [
+        arg id_val: Integer, w: Integer;
+        super.init(id_val);
+        weight = w;
+    ];
+
+    describe: Function = [
+        ret String;
+        return "CoreShape(weight={weight})";
+    ];

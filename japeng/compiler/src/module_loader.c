@@ -114,134 +114,142 @@ void load_module_dict(Compiler* c, const char* target_file, const char* cur_file
     parse_dict_file(dict_path, register_module_alias_cb, c);
 }
 
-static bool try_resolve_candidate(char* out, size_t out_size,
-                                  const char* base_dir,
-                                  const char* mod_path,
-                                  const char* mod_name,
-                                  const char* ext)
+// -----------------------------------------------------------------------------
+// 3. モジュール探索（4階層共通: project -> project/modules -> ~/.japeng/packages -> lib）
+// -----------------------------------------------------------------------------
+
+static int collect_search_bases(Compiler* c, char bases[4][PATH_MAX])
 {
-    snprintf(out, out_size, "%s/%s/%s%s", base_dir, mod_path, mod_name, ext);
-    if (file_exists(out)) return true;
-    snprintf(out, out_size, "%s/%s/%s.cd", base_dir, mod_path, mod_name);
-    if (file_exists(out)) return true;
+    int count = 0;
+    const char* proj = (c && c->project_dir) ? c->project_dir : ".";
 
-    snprintf(out, out_size, "%s/%s%s", base_dir, mod_path, ext);
-    if (file_exists(out)) return true;
-    snprintf(out, out_size, "%s/%s.cd", base_dir, mod_path);
-    if (file_exists(out)) return true;
+    // 1. プロジェクトルート
+    snprintf(bases[count++], PATH_MAX, "%s", proj);
 
-    snprintf(out, out_size, "%s/%s", base_dir, mod_path);
-    if (dir_exists(out)) return true;
+    // 2. プロジェクトローカルパッケージ (<project_dir>/modules)
+    snprintf(bases[count++], PATH_MAX, "%s/modules", proj);
 
+    // 3. ユーザー共通パッケージ (~/.japeng/packages)
+    const char* home = getenv("HOME");
+    if (home && home[0] != '\0') {
+        snprintf(bases[count++], PATH_MAX, "%s/.japeng/packages", home);
+    }
+
+    // 4. 標準ライブラリ (<bin>/../lib)
+    get_japeng_lib_dir_buf(bases[count++], PATH_MAX);
+
+    return count;
+}
+
+static bool find_class_file_in_dir(const char* dir_path, const char* stem, const char* pref_ext,
+                                   char* out_path, size_t max_len)
+{
+    if (pref_ext && pref_ext[0] != '\0') {
+        snprintf(out_path, max_len, "%s/%s.%s", dir_path, stem, pref_ext);
+        if (file_exists(out_path)) return true;
+    }
+    snprintf(out_path, max_len, "%s/%s.cd", dir_path, stem);
+    if (file_exists(out_path)) return true;
+
+    snprintf(out_path, max_len, "%s/%s.jcd", dir_path, stem);
+    if (file_exists(out_path)) return true;
+
+    return false;
+}
+
+// 単体ファイル (.cd/.jcd) またはディレクトリを 4 階層から解決する
+static bool resolve_import_target(Compiler* c, const char* mod_path, char* out_path, size_t max_len, bool* out_is_dir)
+{
+    LanguageFrontend* fe = find_frontend_by_filename(c ? c->filename : NULL);
+    const char* ext = fe ? fe->ext_class : "cd";
+
+    char bases[4][PATH_MAX];
+    int base_count = collect_search_bases(c, bases);
+
+    for (int i = 0; i < base_count; i++) {
+        // 1. 単体ファイル優先 (例: "gui/Graphics/Rectangle" -> "<base>/gui/Graphics/Rectangle.cd")
+        if (find_class_file_in_dir(bases[i], mod_path, ext, out_path, max_len)) {
+            *out_is_dir = false;
+            return true;
+        }
+        // 2. ディレクトリ (例: "gui/Input" -> "<base>/gui/Input")
+        snprintf(out_path, max_len, "%s/%s", bases[i], mod_path);
+        if (dir_exists(out_path)) {
+            *out_is_dir = true;
+            return true;
+        }
+    }
     return false;
 }
 
 const char* resolve_module_file_path(const char* mod_name_arg, const char* cur_filename)
 {
     static char resolved[PATH_MAX];
-    LanguageFrontend* fe = find_frontend_by_filename(cur_filename);
-    char ext[16];
-    snprintf(ext, sizeof(ext), ".%s", fe ? fe->ext_class : "cd");
-
-    const char* slash = strrchr(mod_name_arg, '/');
-    const char* file_name = slash ? slash + 1 : mod_name_arg;
-
-    if (try_resolve_candidate(resolved, sizeof(resolved), ".", mod_name_arg, file_name, ext)) return resolved;
-    if (try_resolve_candidate(resolved, sizeof(resolved), "./modules", mod_name_arg, file_name, ext)) return resolved;
-
-    const char* home = getenv("HOME");
-    if (home) {
-        char pkg_dir[PATH_MAX];
-        snprintf(pkg_dir, sizeof(pkg_dir), "%s/.japeng/packages", home);
-        if (try_resolve_candidate(resolved, sizeof(resolved), pkg_dir, mod_name_arg, file_name, ext)) return resolved;
+    Compiler dummy = {0};
+    dummy.filename = cur_filename;
+    dummy.project_dir = ".";
+    bool is_dir = false;
+    if (resolve_import_target(&dummy, mod_name_arg, resolved, sizeof(resolved), &is_dir)) {
+        return resolved;
     }
-
-    char lib_dir[PATH_MAX];
-    get_japeng_lib_dir_buf(lib_dir, sizeof(lib_dir));
-
-    if (try_resolve_candidate(resolved, sizeof(resolved), lib_dir, mod_name_arg, file_name, ext)) return resolved;
-
-    char sub_dir[PATH_MAX];
-    snprintf(sub_dir, sizeof(sub_dir), "%s/std", lib_dir);
-    if (try_resolve_candidate(resolved, sizeof(resolved), sub_dir, mod_name_arg, file_name, ext)) return resolved;
-    snprintf(sub_dir, sizeof(sub_dir), "%s/gui", lib_dir);
-    if (try_resolve_candidate(resolved, sizeof(resolved), sub_dir, mod_name_arg, file_name, ext)) return resolved;
-
     return NULL;
 }
 
-// -----------------------------------------------------------------------------
-// 3. モジュールディレクトリ解決
-//    探索順: project_dir -> <project_dir>/modules -> ~/.japeng/packages -> lib/ (および std/, gui/)
-// -----------------------------------------------------------------------------
-
-static bool resolve_module_directory(Compiler* c, const char* rel_dir, char* out_dir, size_t max_len)
+// 指定ファイルをロードし、ファイル内の特定クラスを現在の ClassBinding に登録する
+static bool bind_specific_class_from_file(Compiler* c, const char* file_path,
+                                          Symbol* target_class_sym, Symbol* bind_name)
 {
-    const char* proj = (c && c->project_dir) ? c->project_dir : ".";
-
-    // 1. プロジェクトルート配下
-    snprintf(out_dir, max_len, "%s/%s", proj, rel_dir);
-    if (dir_exists(out_dir)) return true;
-
-    snprintf(out_dir, max_len, "%s/modules/%s", proj, rel_dir);
-    if (dir_exists(out_dir)) return true;
-
-    // 2. ユーザー共通パッケージ (~/.japeng/packages)
-    const char* home = getenv("HOME");
-    if (home) {
-        snprintf(out_dir, max_len, "%s/.japeng/packages/%s", home, rel_dir);
-        if (dir_exists(out_dir)) return true;
-    }
-
-    // 3. 標準ライブラリ (lib/, lib/std/, lib/gui/)
-    char lib_dir[PATH_MAX];
-    get_japeng_lib_dir_buf(lib_dir, sizeof(lib_dir));
-
-    snprintf(out_dir, max_len, "%s/%s", lib_dir, rel_dir);
-    if (dir_exists(out_dir)) return true;
-
-    snprintf(out_dir, max_len, "%s/std/%s", lib_dir, rel_dir);
-    if (dir_exists(out_dir)) return true;
-
-    snprintf(out_dir, max_len, "%s/gui/%s", lib_dir, rel_dir);
-    if (dir_exists(out_dir)) return true;
-
-    return false;
-}
-
-// 指定ディレクトリから単一クラスファイルをロードし、ClassBinding に登録する
-static bool load_single_class_from_dir(Compiler* c, const char* dir_path,
-                                       Symbol* class_sym, Symbol* bind_name)
-{
-    LanguageFrontend* fe = find_frontend_by_filename(c->filename);
-    const char* lang_ext = fe ? fe->ext_class : "cd";
-
-    char file_path[PATH_MAX] = {0};
-    snprintf(file_path, sizeof(file_path), "%s/%s.%s", dir_path, class_sym->chars, lang_ext);
-    if (!file_exists(file_path)) {
-        snprintf(file_path, sizeof(file_path), "%s/%s.cd", dir_path, class_sym->chars);
-    }
-    if (!file_exists(file_path)) {
-        snprintf(file_path, sizeof(file_path), "%s/%s.jcd", dir_path, class_sym->chars);
-    }
-    if (!file_exists(file_path)) {
-        return false;
-    }
-
     load_module_dict(c, file_path, c->filename);
-    ClassDef* klass = resolve_class_from_file(c, file_path);
-    if (!klass) return false;
+    ClassDef* primary = resolve_class_from_file(c, file_path);
+    if (!primary) return false;
+
+    Symbol* target_sym = target_class_sym ? target_class_sym : primary->name;
 
     char cid_buf[PATH_MAX];
-    make_canonical_id(c->project_dir, file_path, klass->name->chars, is_builtin(klass->name), cid_buf, sizeof(cid_buf));
+    make_canonical_id(c->project_dir, file_path, target_sym->chars, is_builtin(target_sym), cid_buf, sizeof(cid_buf));
     Symbol* cid_sym = intern_cstr(cid_buf);
-    if (klass->canonical_id == NULL) klass->canonical_id = cid_sym;
 
-    register_class_binding(c, bind_name, cid_sym, klass);
+    ClassDef* target_klass = (primary->name == target_sym) ? primary : resolve_class(c, cid_sym);
+    if (!target_klass) return false;
+
+    if (target_klass->canonical_id == NULL) target_klass->canonical_id = cid_sym;
+    Symbol* effective_bind = bind_name ? bind_name : target_sym;
+    register_class_binding(c, effective_bind, cid_sym, target_klass);
     return true;
 }
 
-// 指定ディレクトリ内の全クラスを一括インポートする
+// 指定ディレクトリから単一クラスをロードし、ClassBinding に登録する（複数クラス同居ファイルにも対応）
+static bool load_single_class_from_dir(Compiler* c, const char* dir_path,
+                                       Symbol* class_sym, Symbol* bind_name)
+{
+    LanguageFrontend* fe = find_frontend_by_filename(c ? c->filename : NULL);
+    const char* ext = fe ? fe->ext_class : "cd";
+
+    char file_path[PATH_MAX];
+    if (find_class_file_in_dir(dir_path, class_sym->chars, ext, file_path, sizeof(file_path))) {
+        return bind_specific_class_from_file(c, file_path, class_sym, bind_name);
+    }
+
+    // 同名ファイルが無い場合、ディレクトリ内の複数クラス同居ファイル（Config.cd 等）も探索
+    DIR* dir = opendir(dir_path);
+    if (!dir) return false;
+
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        const char* dot = strrchr(entry->d_name, '.');
+        if (!dot || (strcmp(dot, ".cd") != 0 && strcmp(dot, ".jcd") != 0)) continue;
+
+        snprintf(file_path, sizeof(file_path), "%s/%s", dir_path, entry->d_name);
+        if (bind_specific_class_from_file(c, file_path, class_sym, bind_name)) {
+            closedir(dir);
+            return true;
+        }
+    }
+    closedir(dir);
+    return false;
+}
+
 // 指定ディレクトリ内の全クラスを一括インポートする
 static bool import_all_classes_in_dir(Compiler* c, const char* dir_path,
                                       const char* exclude_filename, bool overwrite_existing)
@@ -252,11 +260,7 @@ static bool import_all_classes_in_dir(Compiler* c, const char* dir_path,
     struct dirent* entry;
     while ((entry = readdir(dir)) != NULL) {
         if (entry->d_name[0] == '.') continue;
-
-        // 自分自身のファイルはスキップ（無限再帰防止）
-        if (exclude_filename != NULL && strcmp(entry->d_name, exclude_filename) == 0) {
-            continue;
-        }
+        if (exclude_filename != NULL && strcmp(entry->d_name, exclude_filename) == 0) continue;
 
         const char* dot = strrchr(entry->d_name, '.');
         if (!dot) continue;
@@ -285,6 +289,36 @@ static bool import_all_classes_in_dir(Compiler* c, const char* dir_path,
                 if (klass->canonical_id == NULL) klass->canonical_id = cid_sym;
 
                 register_class_binding(c, local_sym, cid_sym, klass);
+            }
+
+            // 同じ .cd ファイル内の追加クラス（SRS, Color, Scene 等）もすべて登録
+            extern ASTNode* parsed_cd[];
+            extern int parsed_cd_count;
+            for (int p = 0; p < parsed_cd_count; p++) {
+                if (parsed_cd[p] && parsed_cd[p]->loc.filename &&
+                    strcmp(parsed_cd[p]->loc.filename, file_buf) == 0) {
+                    ASTNode* stack[32];
+                    int sp = 0;
+                    stack[sp++] = parsed_cd[p];
+                    while (sp > 0) {
+                        ASTNode* cur = stack[--sp];
+                        if (!cur) continue;
+                        if (cur->kind == AST_STMT) {
+                            if (cur->stmt.right) stack[sp++] = cur->stmt.right;
+                            if (cur->stmt.left)  stack[sp++] = cur->stmt.left;
+                        } else if (cur->kind == AST_CLASS_DEF) {
+                            Symbol* extra_name = cur->class_def.klass->klass.classname->identifier.name;
+                            if (!overwrite_existing && find_class_binding(c, extra_name) != NULL) continue;
+                            char ecid_buf[PATH_MAX];
+                            make_canonical_id(c->project_dir, file_buf, extra_name->chars, is_builtin(extra_name), ecid_buf, sizeof(ecid_buf));
+                            Symbol* ecid = intern_cstr(ecid_buf);
+                            ClassDef* extra_klass = resolve_class(c, ecid);
+                            if (extra_klass != NULL) {
+                                register_class_binding(c, extra_name, ecid, extra_klass);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -319,7 +353,7 @@ void import_same_directory_classes(Compiler* c, const char* cur_filepath)
 }
 
 // -----------------------------------------------------------------------------
-// 5. compile_import 本体（3つのルール）
+// 5. compile_import 本体（3つのルール・4階層共通探索）
 // -----------------------------------------------------------------------------
 
 void compile_import(Compiler* c, ASTNode* node)
@@ -330,50 +364,97 @@ void compile_import(Compiler* c, ASTNode* node)
     Symbol* name_sym  = extract_import_symbol(node->import_stmt.name);
     Symbol* alias_sym = extract_import_symbol(node->import_stmt.alias);
 
-    // ルール 1: from "ディレクトリパス" import クラス名 (as 別名);
+    // ルール 1: from "ディレクトリまたはファイルパス" import クラス名 (as 別名);
     if (path_sym != NULL && name_sym != NULL) {
-        char resolved_dir[PATH_MAX];
-        if (!resolve_module_directory(c, path_sym->chars, resolved_dir, sizeof(resolved_dir))) {
+        char resolved_path[PATH_MAX];
+        bool is_dir = false;
+        if (!resolve_import_target(c, path_sym->chars, resolved_path, sizeof(resolved_path), &is_dir)) {
             error_compile(node, ERR_CLASS_NOT_REGISTERED, path_sym->chars);
             return;
         }
 
         Symbol* bind_name = alias_sym ? alias_sym : name_sym;
-        if (!load_single_class_from_dir(c, resolved_dir, name_sym, bind_name)) {
+        bool ok = is_dir
+            ? load_single_class_from_dir(c, resolved_path, name_sym, bind_name)
+            : bind_specific_class_from_file(c, resolved_path, name_sym, bind_name);
+
+        if (!ok) {
             error_compile(node, ERR_CLASS_NOT_REGISTERED, name_sym->chars);
         }
         return;
     }
 
-    // ルール 2: import "ディレクトリパス"; （一括インポート専用・as禁止）
+    // ルール 2: import "パス" (as 別名); — 単体ファイルならそのクラスのみ、ディレクトリなら一括
     if (path_sym != NULL && name_sym == NULL) {
-        if (alias_sym != NULL) {
+        char resolved_path[PATH_MAX];
+        bool is_dir = false;
+        if (!resolve_import_target(c, path_sym->chars, resolved_path, sizeof(resolved_path), &is_dir)) {
             error_compile(node, ERR_CLASS_NOT_REGISTERED, path_sym->chars);
             return;
         }
 
-        char resolved_dir[PATH_MAX];
-        if (!resolve_module_directory(c, path_sym->chars, resolved_dir, sizeof(resolved_dir))) {
-            error_compile(node, ERR_CLASS_NOT_REGISTERED, path_sym->chars);
-            return;
+        if (is_dir) {
+            if (alias_sym != NULL) {
+                error_compile(node, ERR_CLASS_NOT_REGISTERED, path_sym->chars);
+                return;
+            }
+            import_all_classes_in_dir(c, resolved_path, NULL, true);
+        } else {
+            if (!bind_specific_class_from_file(c, resolved_path, NULL, alias_sym)) {
+                error_compile(node, ERR_CLASS_NOT_REGISTERED, path_sym->chars);
+                return;
+            }
+            // alias_sym が NULL のときは bind_specific_class_from_file 内で primary->name を登録する形にする
         }
-
-        import_all_classes_in_dir(c, resolved_dir, NULL, true);
         return;
     }
 
-    // ルール 3: import クラス名 (as 別名); （lib/std/<クラス名>/<クラス名>.cd 専用ショートカット）
+    // ルール 3: import モジュール名 (as 別名); — 4階層すべてから <Name>.cd / <Name>/<Name>.cd / <cat>/<Name>/<Name>.cd を探索
     if (path_sym == NULL && name_sym != NULL) {
-        char lib_dir[PATH_MAX];
-        get_japeng_lib_dir_buf(lib_dir, sizeof(lib_dir));
-
-        char std_mod_dir[PATH_MAX];
-        snprintf(std_mod_dir, sizeof(std_mod_dir), "%s/std/%s", lib_dir, name_sym->chars);
-
+        LanguageFrontend* fe = find_frontend_by_filename(c ? c->filename : NULL);
+        const char* ext = fe ? fe->ext_class : "cd";
         Symbol* bind_name = alias_sym ? alias_sym : name_sym;
-        if (!dir_exists(std_mod_dir) || !load_single_class_from_dir(c, std_mod_dir, name_sym, bind_name)) {
-            error_compile(node, ERR_CLASS_NOT_REGISTERED, name_sym->chars);
+
+        char bases[4][PATH_MAX];
+        int base_count = collect_search_bases(c, bases);
+        char file_path[PATH_MAX];
+
+        for (int i = 0; i < base_count; i++) {
+            // (a) <base>/<Name>.cd
+            if (find_class_file_in_dir(bases[i], name_sym->chars, ext, file_path, sizeof(file_path)) &&
+                bind_specific_class_from_file(c, file_path, name_sym, bind_name)) {
+                return;
+            }
+
+            // (b) <base>/<Name>/<Name>.cd 
+            char sub_dir[PATH_MAX];
+            snprintf(sub_dir, sizeof(sub_dir), "%s/%s", bases[i], name_sym->chars);
+            if (dir_exists(sub_dir) &&
+                find_class_file_in_dir(sub_dir, name_sym->chars, ext, file_path, sizeof(file_path)) &&
+                bind_specific_class_from_file(c, file_path, name_sym, bind_name)) {
+                return;
+            }
+
+            // (c) <base>/<cat>/<Name>/<Name>.cd
+            DIR* dir = opendir(bases[i]);
+            if (dir != NULL) {
+                struct dirent* entry;
+                while ((entry = readdir(dir)) != NULL) {
+                    if (entry->d_name[0] == '.' || strcmp(entry->d_name, "builtin") == 0) continue;
+
+                    snprintf(sub_dir, sizeof(sub_dir), "%s/%s/%s", bases[i], entry->d_name, name_sym->chars);
+                    if (dir_exists(sub_dir) &&
+                        find_class_file_in_dir(sub_dir, name_sym->chars, ext, file_path, sizeof(file_path)) &&
+                        bind_specific_class_from_file(c, file_path, name_sym, bind_name)) {
+                        closedir(dir);
+                        return;
+                    }
+                }
+                closedir(dir);
+            }
         }
+
+        error_compile(node, ERR_CLASS_NOT_REGISTERED, name_sym->chars);
         return;
     }
 }

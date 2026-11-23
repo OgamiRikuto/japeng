@@ -183,19 +183,23 @@ static void init_delegate_fields(VM* vm, ObjInstance* inst) {
 
     const char* prefix = "__delegate_";
     size_t prefix_len = 11;
+    uint16_t del_idx = 0;
 
     for (uint32_t i = 0; i < klass->field_count; i++) {
         Symbol* fname = klass->field_names[i];
         if (fname != NULL && strncmp(fname->chars, prefix, prefix_len) == 0) {
-            // "__delegate_" の後ろのクラス名を取得 
-            const char* delegate_class_name = fname->chars + prefix_len;
-            Symbol* del_sym = intern_string(delegate_class_name, (int)strlen(delegate_class_name));
-            
-            // クラスを解決してインスタンスを生成
+            Symbol* del_sym = NULL;
+            if (klass->delegate_cids != NULL && del_idx < klass->delegate_count && klass->delegate_cids[del_idx] != NULL) {
+                del_sym = klass->delegate_cids[del_idx];
+            } else {
+                const char* delegate_class_name = fname->chars + prefix_len;
+                del_sym = intern_string(delegate_class_name, (int)strlen(delegate_class_name));
+            }
+            del_idx++;
+
             ObjClass* del_klass = vm_resolve_class(vm, del_sym);
             if (del_klass != NULL) {
                 ObjInstance* del_inst = gc_new_instance(&vm->heap, del_klass);
-                // 委譲先がさらに委譲元を持っている場合に備えて再帰呼び出し
                 init_delegate_fields(vm, del_inst);
 
                 inst->fields[i] = make_obj((Obj*)del_inst);
@@ -203,6 +207,18 @@ static void init_delegate_fields(VM* vm, ObjInstance* inst) {
             }
         }
     }
+}
+
+static const InterfaceMap* lookup_interface_map(ObjClass* klass, Symbol* key) {
+    if (klass == NULL || klass->interface_table == NULL || key == NULL) return NULL;
+    uint32_t idx = key->hash & klass->interface_mask;
+    for (uint16_t probe = 0; probe < klass->interface_capacity; probe++) {
+        const InterfaceMap* entry = &klass->interface_table[idx];
+        if (entry->interface_name == NULL) return NULL;
+        if (entry->interface_name == key) return entry;
+        idx = (idx + 1) & klass->interface_mask;
+    }
+    return NULL;
 }
 
 static InterpretResult run(VM* vm, int stop_frame_count)
@@ -455,16 +471,6 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 }
                 break;
             }
-            // case OP_SEND: {
-            //     uint8_t arg_count = get_send_args(instruction);
-            //     uint16_t msg_index = get_send_index(instruction);
-
-            //     if (!dispatch_send(vm, arg_count, msg_index)) {
-            //         return INTERPRET_RUNTIME_ERROR;
-            //     }
-            //     frame = &vm->frames[vm->frame_count - 1];
-            //     break;
-            // }
             case OP_CALL: {
                 uint8_t argc = (uint8_t)get_operand(instruction);
                 Value callee = peek(vm, argc);
@@ -576,56 +582,49 @@ static InterpretResult run(VM* vm, int stop_frame_count)
 
                 Value cs_val = frame->chunk->constants[cs_idx];
                 ObjCallSite* cs = (ObjCallSite*)as_obj(cs_val);
-                Symbol* target_iface_name = cs->interface_name;
                 uint16_t iface_method_idx = cs->method_index;
 
                 Value receiver = peek(vm, argc);
                 if (is_nil(receiver)) {
-                    error_runtime(ERR_NULL_REFERENCE, target_iface_name->chars);
+                    error_runtime(ERR_NULL_REFERENCE, cs->interface_name ? cs->interface_name->chars : "interface");
                     return INTERPRET_RUNTIME_ERROR;
                 }
 
                 ObjClass* klass = get_class_for_value(vm, receiver);
-                if (klass == NULL || klass->interface_table == NULL) {
+                if (klass == NULL) {
                     error_runtime(ERR_NOT_CALLABLE);
                     return INTERPRET_RUNTIME_ERROR;
                 }
 
-                // ★★★ ここが O(1) ハッシュ引き ★★★
-                uint16_t real_vtable_slot = 0xFFFF;
-                uint32_t mask = klass->interface_mask;
-                uint32_t idx = target_iface_name->hash & mask;
-
-                while (klass->interface_table[idx].interface_name != NULL) {
-                    if (klass->interface_table[idx].interface_name == target_iface_name) {
-                        if (iface_method_idx < klass->interface_table[idx].method_count) {
-                            real_vtable_slot = klass->interface_table[idx].vtable_slots[iface_method_idx];
-                        }
-                        break;
-                    }
-                    idx = (idx + 1) & mask;
+                // 1. canonical_id で itable を検索し、未ヒット時のみ interface_name にフォールバック
+                const InterfaceMap* map = lookup_interface_map(klass, cs->canonical_id);
+                if (map == NULL) {
+                    map = lookup_interface_map(klass, cs->interface_name);
                 }
 
+                if (map == NULL || iface_method_idx >= map->method_count) {
+                    error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, iface_method_idx);
+                    return INTERPRET_RUNTIME_ERROR;
+                }
+
+                uint16_t real_vtable_slot = map->vtable_slots[iface_method_idx];
                 if (real_vtable_slot == 0xFFFF || real_vtable_slot >= klass->vtable_count) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, real_vtable_slot);
                     return INTERPRET_RUNTIME_ERROR;
                 }
 
-                // 4. vtable からスロットを直接参照
                 Value method = klass->vtable[real_vtable_slot];
                 if (is_nil(method)) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, real_vtable_slot);
                     return INTERPRET_RUNTIME_ERROR;
                 }
 
-                // 5-A. ネイティブ関数の呼び出し
                 if (is_obj_type(method, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method);
                     if (!native->function(vm, argc)) return INTERPRET_RUNTIME_ERROR;
                     break;
                 }
 
-                // 5-B. 関数 (ObjFunction) の呼び出し
                 if (is_obj_type(method, OBJ_FUNCTION)) {
                     ObjFunction* func = (ObjFunction*)as_obj(method);
                     if (argc != func->arity) {
@@ -642,13 +641,26 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             }
             case OP_SUPER_CALL: {
                 uint8_t arg_count = get_send_args(instruction);
-                uint16_t fn_index = get_send_index(instruction);
+                uint16_t cs_idx   = get_send_index(instruction);
 
-                // 実行時探索は 0 回！コンパイル時に特定済みの関数を直接取得
-                Value method_val = frame->chunk->constants[fn_index];
+                Value cs_val = frame->chunk->constants[cs_idx];
+                ObjCallSite* cs = (ObjCallSite*)as_obj(cs_val);
+                Symbol* super_cid   = cs->canonical_id ? cs->canonical_id : cs->interface_name;
+                uint16_t vtable_idx = cs->method_index;
 
-                // ネイティブメソッドの場合
-                if (is_obj(method_val) && ((Obj*)as_obj(method_val))->type == OBJ_NATIVE) {
+                ObjClass* superclass = vm_resolve_class(vm, super_cid);
+                if (superclass == NULL || vtable_idx >= (uint16_t)superclass->vtable_count) {
+                    error_runtime(ERR_INVALID_VTABLE_ACCESS, vtable_idx);
+                    return INTERPRET_RUNTIME_ERROR;
+                }
+
+                Value method_val = superclass->vtable[vtable_idx];
+                if (is_nil(method_val)) {
+                    error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, vtable_idx);
+                    return INTERPRET_RUNTIME_ERROR;
+                }
+
+                if (is_obj_type(method_val, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method_val);
                     if (!native->function(vm, arg_count)) {
                         return INTERPRET_RUNTIME_ERROR;
@@ -656,11 +668,14 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     break;
                 }
 
-                // JapEng の関数 (ObjFunction) の場合
-                ObjFunction* func = (ObjFunction*)as_obj(method_val);
+                if (!is_obj_type(method_val, OBJ_FUNCTION)) {
+                    error_runtime(ERR_NOT_CALLABLE);
+                    return INTERPRET_RUNTIME_ERROR;
+                }
 
-                if (vm->frame_count >= FRAME_MAX) {
-                    error_runtime(ERR_STACK_OVERFLOW);
+                ObjFunction* func = (ObjFunction*)as_obj(method_val);
+                if (arg_count != func->arity) {
+                    error_runtime(ERR_WRONG_ARG_COUNT, func->arity, arg_count);
                     return INTERPRET_RUNTIME_ERROR;
                 }
 

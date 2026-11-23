@@ -29,6 +29,11 @@ static uint32_t pool_add(BcdStringPool* pool, Symbol* str) {
     return 0xFFFFFFFF;
 }
 
+static Symbol* get_class_ref_symbol(ClassDef* cls) {
+    if (cls == NULL) return NULL;
+    return cls->canonical_id ? cls->canonical_id : cls->name;
+}
+
 static void pool_collect_type_names(BcdStringPool* pool, TypeInfo* t) {
     if (t == NULL) return;
     pool_add(pool, t->name);
@@ -52,10 +57,11 @@ static void collect_function_strings(ObjFunction* fn, BcdStringPool* pool) {
     for (int c = 0; c < fn->chunk->constant_count; c++) {
         Value cv = fn->chunk->constants[c];
         if (is_obj_type(cv, OBJ_STRING)) pool_add(pool, (Symbol*)as_obj(cv));
-        if (is_obj_type(cv, OBJ_CLASS))  pool_add(pool, ((ClassDef*)as_obj(cv))->name);
+        if (is_obj_type(cv, OBJ_CLASS))  pool_add(pool, get_class_ref_symbol((ClassDef*)as_obj(cv)));
         if (is_obj_type(cv, OBJ_CALL_SITE)) {
             ObjCallSite* cs = (ObjCallSite*)as_obj(cv);
             pool_add(pool, cs->interface_name);
+            pool_add(pool, cs->canonical_id);
         }
         if (is_obj_type(cv, OBJ_FUNCTION)) {
             collect_function_strings((ObjFunction*)as_obj(cv), pool);
@@ -138,7 +144,7 @@ static void write_value(FILE* fp, Value val, BcdStringPool* pool) {
             fwrite(&id, sizeof(uint32_t), 1, fp);
         } else if (obj->type == OBJ_CLASS) {
             uint8_t tag = BCD_VAL_CLASS_REF;
-            uint32_t id = pool_add(pool, ((ClassDef*)obj)->name);
+            uint32_t id = pool_add(pool, get_class_ref_symbol((ClassDef*)obj));
             fwrite(&tag, sizeof(uint8_t), 1, fp);
             fwrite(&id, sizeof(uint32_t), 1, fp);
         } else if (obj->type == OBJ_BIGINTEGER) {
@@ -167,9 +173,11 @@ static void write_value(FILE* fp, Value val, BcdStringPool* pool) {
         } else if (obj->type == OBJ_CALL_SITE) {
             uint8_t tag = BCD_VAL_CALL_SITE;
             ObjCallSite* cs = (ObjCallSite*)obj;
-            uint32_t id = pool_add(pool, cs->interface_name);
+            uint32_t name_id = pool_add(pool, cs->interface_name);
+            uint32_t cid_id  = pool_add(pool, cs->canonical_id);
             fwrite(&tag, sizeof(uint8_t), 1, fp);
-            fwrite(&id, sizeof(uint32_t), 1, fp);
+            fwrite(&name_id, sizeof(uint32_t), 1, fp);
+            fwrite(&cid_id, sizeof(uint32_t), 1, fp);
             fwrite(&cs->method_index, sizeof(uint16_t), 1, fp);
         } else {
             uint8_t tag = BCD_VAL_NIL;
@@ -260,9 +268,9 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
     // 文字列プール先行収集
     pool_add(&pool, klass->name);
     pool_add(&pool, klass->canonical_id);
-    if (klass->superclass) pool_add(&pool, klass->superclass->name);
+    if (klass->superclass) pool_add(&pool, get_class_ref_symbol(klass->superclass));
     for (int i = 0; i < klass->delegate_count; i++) {
-        if (klass->delegates[i]) pool_add(&pool, klass->delegates[i]->name);
+        if (klass->delegates[i]) pool_add(&pool, get_class_ref_symbol(klass->delegates[i]));
     }
     for (int i = 0; i < klass->field_count; i++) {
         pool_add(&pool, klass->field_infos[i].name);
@@ -270,17 +278,6 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
     for (int i = 0; i < klass->vtable_count; i++) {
         pool_add(&pool, klass->vtable_names[i]);
     }
-    // for (int i = 0; i < klass->vtable_count; i++) {
-    //     Value m = klass->vtable[i];
-    //     if (is_obj_type(m, OBJ_FUNCTION)) {
-    //         ObjFunction* fn = (ObjFunction*)as_obj(m);
-    //         for (int c = 0; c < fn->chunk->constant_count; c++) {
-    //             Value cv = fn->chunk->constants[c];
-    //             if (is_obj_type(cv, OBJ_STRING)) pool_add(&pool, (Symbol*)as_obj(cv));
-    //             if (is_obj_type(cv, OBJ_CLASS)) pool_add(&pool, ((ClassDef*)as_obj(cv))->name);
-    //         }
-    //     }
-    // }
     for (int i = 0; i < klass->vtable_count; i++) {
         Value m = klass->vtable[i];
         if (is_obj_type(m, OBJ_FUNCTION)) {
@@ -319,7 +316,7 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
         pool_collect_type_names(&pool, dt);
     }
     for (int i = 0; i < klass->interface_count; i++) {
-        if (klass->interfaces[i]) pool_add(&pool, klass->interfaces[i]->name);
+        if (klass->interfaces[i]) pool_add(&pool, get_class_ref_symbol(klass->interfaces[i]));
         TypeInfo* it = (klass->interface_types && klass->interface_types[i])
                        ? klass->interface_types[i]
                        : (klass->interfaces[i] ? klass->interfaces[i]->type : NULL);
@@ -331,14 +328,14 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
 
     // 2. VM用クラスデータ
     uint32_t name_id = pool_add(&pool, klass->name);
-    uint32_t super_id = klass->superclass ? pool_add(&pool, klass->superclass->name) : 0xFFFFFFFF;
+    uint32_t super_id = klass->superclass ? pool_add(&pool, get_class_ref_symbol(klass->superclass)) : 0xFFFFFFFF;
     fwrite(&name_id, sizeof(uint32_t), 1, fp);
     fwrite(&super_id, sizeof(uint32_t), 1, fp);
 
     uint16_t del_count = (uint16_t)klass->delegate_count;
     fwrite(&del_count, sizeof(uint16_t), 1, fp);
     for (int i = 0; i < klass->delegate_count; i++) {
-        uint32_t did = pool_add(&pool, klass->delegates[i]->name);
+        uint32_t did = klass->delegates[i] ? pool_add(&pool, get_class_ref_symbol(klass->delegates[i])) : 0xFFFFFFFF;
         fwrite(&did, sizeof(uint32_t), 1, fp);
     }
 
@@ -378,9 +375,8 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
 
     for (int i = 0; i < klass->interface_count; i++) {
         ClassDef* iface = klass->interfaces[i];
-        uint32_t iface_name_id = pool_add(&pool, iface->name);
+        uint32_t iface_name_id = pool_add(&pool, get_class_ref_symbol(iface));
         fwrite(&iface_name_id, sizeof(uint32_t), 1, fp);
-
         // インターフェース側のメソッド数
         uint16_t m_cnt = (uint16_t)iface->vtable_count;
         fwrite(&m_cnt, sizeof(uint16_t), 1, fp);
@@ -453,6 +449,7 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
         uint32_t fn_id = pool_add(&pool, klass->field_infos[i].name);
         uint8_t flags = 0;
         if (klass->field_infos[i].is_static) flags |= 0x01;
+        if (klass->field_infos[i].is_delegate_instance) flags |= 0x02;
         fwrite(&fn_id, sizeof(uint32_t), 1, fp);
         fwrite(&flags, sizeof(uint8_t), 1, fp);
         write_type_info(fp, klass->field_infos[i].type, &pool);
@@ -498,16 +495,6 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
     return true;
 }
 
-// static void collect_function_strings(ObjFunction* fn, BcdStringPool* pool) {
-//     if (!fn || !fn->chunk) return;
-//     for (int c = 0; c < fn->chunk->constant_count; c++) {
-//         Value cv = fn->chunk->constants[c];
-//         if (is_obj_type(cv, OBJ_STRING)) pool_add(pool, (Symbol*)as_obj(cv));
-//         if (is_obj_type(cv, OBJ_CLASS)) pool_add(pool, ((ClassDef*)as_obj(cv))->name);
-//         if (is_obj_type(cv, OBJ_FUNCTION)) collect_function_strings((ObjFunction*)as_obj(cv), pool);
-//     }
-// }
-
 bool write_script_bje(const char* base_dir, const char* script_name, Chunk* chunk) {
     if (!ensure_cache_dir(base_dir)) return false;
 
@@ -527,9 +514,12 @@ bool write_script_bje(const char* base_dir, const char* script_name, Chunk* chun
     for (int i = 0; i < chunk->constant_count; i++) {
         Value cv = chunk->constants[i];
         if (is_obj_type(cv, OBJ_STRING)) pool_add(&pool, (Symbol*)as_obj(cv));
-        if (is_obj_type(cv, OBJ_CLASS)) pool_add(&pool, ((ClassDef*)as_obj(cv))->name);
+        if (is_obj_type(cv, OBJ_CLASS)) pool_add(&pool, get_class_ref_symbol((ClassDef*)as_obj(cv)));
         if (is_obj_type(cv, OBJ_FUNCTION)) collect_function_strings((ObjFunction*)as_obj(cv), &pool);
-        if (is_obj_type(cv, OBJ_CALL_SITE)) pool_add(&pool, ((ObjCallSite*)as_obj(cv))->interface_name);
+        if (is_obj_type(cv, OBJ_CALL_SITE)) {
+            pool_add(&pool, ((ObjCallSite*)as_obj(cv))->interface_name);
+            pool_add(&pool, ((ObjCallSite*)as_obj(cv))->canonical_id);
+        }
         if (is_obj_type(cv, OBJ_BIGINTEGER)) {
             size_t s_len = 0;
             char* s = bi_to_string((BigInteger*)as_obj(cv), &s_len);

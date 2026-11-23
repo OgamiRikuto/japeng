@@ -172,3 +172,11 @@ ASTNode* create_list_literal_node(ASTNode* elements)
     node->list_literal.elements = elements;
     return node;
 }
+
+ASTNode* create_unary_node(Symbol* op, ASTNode* operand) 
+{
+    ASTNode* node = alloc_node(AST_UNARY);
+    node->unary.op = op;
+    node->unary.operand = operand;
+    return node;
+}

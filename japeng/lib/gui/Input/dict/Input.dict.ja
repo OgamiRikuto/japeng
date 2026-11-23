@@ -1,0 +1,7 @@
+入力型: Input
+
+ウィンドウ: win
+
+初期化: init
+キー押下中か: isKeyDown
+キー押下か: isKeyPressed

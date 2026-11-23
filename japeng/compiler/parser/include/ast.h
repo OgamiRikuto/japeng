@@ -25,6 +25,7 @@ typedef enum {
     AST_CONSTRUCT,
     AST_IMPORT,
     AST_LIST_LITERAL,
+    AST_UNARY,
 } ASTNodeType;
 
 typedef enum {
@@ -134,6 +135,11 @@ struct ASTNode {
         struct {
             ASTNode* elements;
         } list_literal;
+
+        struct {
+            Symbol* op;
+            ASTNode* operand;
+        } unary;
     };
 };
 
@@ -154,6 +160,7 @@ ASTNode* create_index_access_node(ASTNode* target, ASTNode* index);
 ASTNode* create_construct_node(ASTNode* class_node, ASTNode* args);
 ASTNode* create_import_node(Symbol* path, ASTNode* name, ASTNode* alias);
 ASTNode* create_list_literal_node(ASTNode* elements);
+ASTNode* create_unary_node(Symbol* op, ASTNode* operand);
 
 ASTNode* fix_precedence(ASTNode* node);
 ASTNode* fold_constants(ASTNode* node);

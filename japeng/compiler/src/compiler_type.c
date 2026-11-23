@@ -733,14 +733,10 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
             return new_type_info(sym_Error, 0);
         }
 
-        // 2. コールサイト構造体を定数プールに登録
-        ObjCallSite* cs = new_call_site(rec_class->name, (uint16_t)iface_method_idx);
+        ObjCallSite* cs = new_call_site(rec_class->name, rec_class->canonical_id, (uint16_t)iface_method_idx);
         uint32_t cs_const_idx = add_constant(c->chunk, make_obj((Obj*)cs));
 
-        // 3. OP_IMPL_SEND 命令を発行 (argc と 定数インデックス)
-        uint32_t operand = make_call_operand((uint8_t)max_argc, cs_const_idx);
-        emit_inst(c, OP_IMPL_SEND, operand);
-
+        emit_inst(c, OP_IMPL_SEND, make_call_operand((uint8_t)actual_argc, (uint16_t)cs_const_idx));
     } else {
         // 通常のクラス呼び出し
         int vtable_idx = get_vtable_index(rec_class, msg);
@@ -841,7 +837,8 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 // 1. 静的フィールドを優先検索 
                 int static_idx = find_static_field_index(c->current_class, node->identifier.name);
                 if (static_idx != -1) {
-                    uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)c->current_class->name));
+                    Symbol* global_sym = c->current_class->canonical_id ? c->current_class->canonical_id : c->current_class->name;
+                    uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
                     emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
                     emit_inst(c, OP_GET_STATIC, (uint32_t)static_idx);
                     return c->current_class->static_field_infos[static_idx].type;
@@ -1247,9 +1244,14 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
 
                 // 組み込み基本型 (Integer, Float, Decimal, String) の同型判定
                 if (is_integer_type(lhs->name) || is_float_type(lhs->name) ||
-                    is_decimal_type(lhs->name) || is_string_type(lhs->name)) {
+                    is_decimal_type(lhs->name) || is_string_type(lhs->name) ||
+                    is_boolean_type(lhs->name)) {
                     if (!type_equals(lhs, rhs)) {
                         error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
+                        return new_type_info(sym_Error, 0);
+                    }
+                    if (is_boolean_type(lhs->name) && !is_equality) {
+                        error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, lhs->name->chars);
                         return new_type_info(sym_Error, 0);
                     }
 
@@ -1440,7 +1442,8 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             }
 
             // 6. クラスオブジェクトのロード & インスタンス生成
-            uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)class_name));
+            Symbol* global_sym = klass->canonical_id ? klass->canonical_id : klass->name;
+            uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
             emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
             emit_inst(c, OP_NEW_INSTANCE, 0);
 
@@ -1516,6 +1519,87 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             list_type->type_args[0] = (elem_type != NULL) ? elem_type : new_type_info(sym_Auto, 0);
             return list_type;
         }
+
+        case AST_UNARY: {
+            Symbol* op = node->unary.op;
+
+            if (op == sym_minus) {
+                // リテラルは fold_constants で処理済み。変数・式の場合は型を先に推論 or 0 を積む
+                // まず 0 をスタックに積む（Decimal の場合だけ 0.0d に差し替え）
+                ASTNode* opnd = node->unary.operand;
+                TypeInfo* peek_t = (opnd->kind == AST_IDENTIFIER) ? peek_identifier_type(c, opnd) : NULL;
+
+                if (peek_t && is_decimal_type(peek_t->name)) {
+                    ASTNode* zero_lit = create_literal_node(TOKEN_FLOAT, new_string("0.0", 3));
+                    TypeInfo* dummy = NULL;
+                    Value z_dec = parse_ast_literal_with_expected(zero_lit, peek_t, &dummy);
+                    emit_constant(c, z_dec);
+                    TypeInfo* t = compile_expression(c, opnd);
+                    if (t->name == sym_Error) return t;
+                    emit_inst(c, OP_SUB_DEC, 0);
+                    return t;
+                }
+
+                // Integer / Float の場合: 一旦 dummy の int(0) を積んでから operand を評価し、
+                // operand が Float ならパッチまたは Float の 0.0 で計算する
+                int zero_inst_idx = c->chunk->count;
+                emit_constant(c, make_int(0));
+
+                TypeInfo* t = compile_expression(c, opnd);
+                if (t == NULL || t->name == sym_Error) return new_type_info(sym_Error, 0);
+
+                if (is_integer_type(t->name)) {
+                    emit_inst(c, OP_SUB_INT, 0);
+                    return t;
+                }
+                if (is_float_type(t->name)) {
+                    // 先に積んだ定数を 0.0 (Float) に差し替える！
+                    uint32_t fzero_idx = add_constant(c->chunk, make_float(0.0));
+                    c->chunk->code[zero_inst_idx] = make_inst(OP_CONSTANT, fzero_idx);
+                    emit_inst(c, OP_SUB_FLOAT, 0);
+                    return t;
+                }
+                if (is_decimal_type(t->name)) {
+                    // (a + b) のような式で Decimal が返った場合用
+                    ASTNode* zero_lit = create_literal_node(TOKEN_FLOAT, new_string("0.0", 3));
+                    TypeInfo* dummy = NULL;
+                    Value z_dec = parse_ast_literal_with_expected(zero_lit, t, &dummy);
+                    uint32_t dzero_idx = add_constant(c->chunk, z_dec);
+                    c->chunk->code[zero_inst_idx] = make_inst(OP_CONSTANT, dzero_idx);
+                    emit_inst(c, OP_SUB_DEC, 0);
+                    return t;
+                }
+
+                error_compile(node, ERR_NON_NUMERIC_OPERATION, "-", t->name->chars);
+                return new_type_info(sym_Error, 0);
+            }
+
+            // op == sym_not / sym_bnot
+            TypeInfo* operand_type = compile_expression(c, node->unary.operand);
+            if (operand_type == NULL || operand_type->name == sym_Error) {
+                return new_type_info(sym_Error, 0);
+            }
+
+            if (op == sym_not) {
+                if (!is_boolean_type(operand_type->name) && operand_type->name != sym_Auto) {
+                    error_compile(node, ERR_LOGICAL_OP_TYPE, "!", operand_type->name->chars);
+                    return new_type_info(sym_Error, 0);
+                }
+                emit_inst(c, OP_NOT, 0);
+                return new_type_info(sym_Boolean, 0);
+            }
+
+            if (op == sym_bnot) {
+                if (!is_integer_type(operand_type->name)) {
+                    error_compile(node, ERR_TYPE_MISMATCH, sym_Integer->chars, operand_type->name->chars);
+                    return new_type_info(sym_Error, 0);
+                }
+                emit_inst(c, OP_BNOT, 0);
+                return operand_type;
+            }
+            return new_type_info(sym_Error, 0);
+        }
+
             
         default:
             compile(c, node);

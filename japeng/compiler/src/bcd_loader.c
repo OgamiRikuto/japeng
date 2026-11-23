@@ -103,6 +103,7 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
     // 文字列プールを復元
     uint32_t pool_count = 0;
     Symbol** pool = load_string_pool(fp, &pool_count);
+    if (!pool) { fclose(fp); return NULL; }
 
     // ★ 型メタデータセクションへジャンプ！
     fseek(fp, header.type_meta_offset, SEEK_SET);
@@ -170,9 +171,12 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
         TypeInfo* ft = read_type_info(fp, pool);
 
         Symbol* fname = pool[fn_id];
-        bool is_static = (flags & 0x01) != 0;
-        FieldInfo fi = new_field_info(fname, ft, NULL, is_static);
-        add_field(klass, fi, make_nil());
+        if (find_field_index(klass, fname) == -1) {
+            bool is_static = (flags & 0x01) != 0;
+            FieldInfo fi = new_field_info(fname, ft, NULL, is_static);
+            fi.is_delegate_instance = (flags & 0x02) != 0;
+            add_field(klass, fi, make_nil());
+        }
     }
 
     // vtable スロット順にメソッドシグネチャを復元 (スロット番号ズレゼロ)

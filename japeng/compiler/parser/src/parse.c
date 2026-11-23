@@ -103,7 +103,7 @@ bool parse_file(const char* full_path)
             if (wfp) {
                 fwrite(formatted_code, 1, strlen(formatted_code), wfp);
                 fclose(wfp);
-                report_info(MSG_FORMAT_OVERWRITTEN, full_path);
+                // report_info(MSG_FORMAT_OVERWRITTEN, full_path);
             }
         }
         free(raw_code);

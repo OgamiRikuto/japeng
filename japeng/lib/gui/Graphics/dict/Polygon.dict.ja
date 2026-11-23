@@ -1,0 +1,6 @@
+多角形型: Polygon
+
+頂点リスト: points
+
+初期化: init
+頂点集合: vertices 

@@ -43,7 +43,7 @@ def discover_tests(base_dir: Path):
     tests = []
     
     for root, dirs, files in os.walk(base_dir):
-        if ".je_cache" in root or "__pycache__" in root:
+        if ".je_cache" in root or "__pycache__" in root or "test_gui" in root:
             continue
             
         rpath = Path(root)

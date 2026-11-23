@@ -156,7 +156,7 @@ static int handle_clean_command(int argc, char** argv) {
     return 0;
 }
 
-// ★ 各ファイル自身のディレクトリに基づいて差分判定
+// 各ファイル自身のディレクトリに基づいて差分判定
 static void collect_freshness_targets(ASTNode* node, ASTNode** targets, int* target_count) {
     if (!node) return;
 
@@ -194,15 +194,15 @@ static void run_file_imports_only(Compiler* c, ASTNode* node) {
     }
 }
 
-static ASTNode* find_file_ast_by_filename(const char* filename) {
-    if (!filename) return NULL;
+static int find_file_index_by_filename(const char* filename) {
+    if (!filename) return -1;
     for (int i = 0; i < parsed_cd_count; i++) {
         if (parsed_cd[i] && parsed_cd[i]->loc.filename &&
             strcmp(parsed_cd[i]->loc.filename, filename) == 0) {
-            return parsed_cd[i];
+            return i;
         }
     }
-    return NULL;
+    return -1;
 }
 
 static void prepare_classes(Compiler* c, ASTNode* node, ASTNode** targets, int* target_count) {
@@ -226,7 +226,11 @@ static void prepare_classes(Compiler* c, ASTNode* node, ASTNode** targets, int* 
             get_cache_filepath(file_dir, cname->chars, "bcd", bcd_path, sizeof(bcd_path));
 
             if (is_cache_fresh(bcd_path, file_dir)) {
-                load_class_type_from_bcd(c, bcd_path);
+                ClassDef* loaded = load_class_type_from_bcd(c, bcd_path);
+                if (loaded != NULL && loaded->canonical_id != NULL) {
+                    if (c->defined_class == NULL) c->defined_class = new_table(16);
+                    table_set(c->defined_class, loaded->canonical_id, make_obj((Obj*)loaded));
+                }
             } else {
                 targets[(*target_count)++] = node;
             }
@@ -333,6 +337,7 @@ int main(int argc, char** argv) {
 
             Compiler cd_compiler;
             init_compiler(&cd_compiler, &dummy_chunk);
+            cd_compiler.project_dir = project_dir;
             cd_compiler.output_dir = project_dir;
             cd_compiler.defined_class = shared_classes;
 
@@ -341,31 +346,47 @@ int main(int argc, char** argv) {
                 prepare_classes(&cd_compiler, parsed_cd[i], compile_targets, &target_count);
             }
 
+            Table* file_bindings[MAX_FILES] = {0};
+            for (int f = 0; f < parsed_cd_count; f++) {
+                file_bindings[f] = new_table(16);
+            }
+
+            // 1-A. 全ファイルのスケルトン宣言を先に完了させる
+            for (int f = 0; f < parsed_cd_count; f++) {
+                cd_compiler.filename = parsed_cd[f]->loc.filename;
+                cd_compiler.class_bindings = file_bindings[f];
+                declare_class_skeleton(&cd_compiler, parsed_cd[f]);
+            }
+
+            // 1-B. 各ファイル固有の同ディレクトリ暗黙インポート & import 文を実行
+            for (int f = 0; f < parsed_cd_count; f++) {
+                cd_compiler.filename = parsed_cd[f]->loc.filename;
+                cd_compiler.class_bindings = file_bindings[f];
+                cd_compiler.imported_classes = new_table(8);
+                import_same_directory_classes(&cd_compiler, cd_compiler.filename);
+                run_file_imports_only(&cd_compiler, parsed_cd[f]);
+            }
+
             if (target_count > 0) {
-                // 1. スケルトン宣言（プロジェクト内の全クラス名を先に確定）
+                // 2. 関係性解決
                 for (int i = 0; i < target_count; i++) {
                     cd_compiler.filename = compile_targets[i]->loc.filename;
-                    declare_class_skeleton(&cd_compiler, compile_targets[i]);
-                }
-                // 2. 関係性解決（各ファイル固有の import を有効化して解決）
-                for (int i = 0; i < target_count; i++) {
-                    cd_compiler.filename = compile_targets[i]->loc.filename;
-                    cd_compiler.imported_classes = new_table(8);
-                    run_file_imports_only(&cd_compiler, find_file_ast_by_filename(cd_compiler.filename));
+                    int f_idx = find_file_index_by_filename(cd_compiler.filename);
+                    cd_compiler.class_bindings = (f_idx >= 0) ? file_bindings[f_idx] : new_table(16);
                     resolve_class_skeleton_relations(&cd_compiler, compile_targets[i]);
                 }
                 // 3. シグネチャ先行登録
                 for (int i = 0; i < target_count; i++) {
                     cd_compiler.filename = compile_targets[i]->loc.filename;
-                    cd_compiler.imported_classes = new_table(8);
-                    run_file_imports_only(&cd_compiler, find_file_ast_by_filename(cd_compiler.filename));
+                    int f_idx = find_file_index_by_filename(cd_compiler.filename);
+                    cd_compiler.class_bindings = (f_idx >= 0) ? file_bindings[f_idx] : new_table(16);
                     declare_class_signatures(&cd_compiler, compile_targets[i]);
                 }
                 // 4. クラス本体のコンパイル
                 for (int i = 0; i < target_count; i++) {
                     cd_compiler.filename = compile_targets[i]->loc.filename;
-                    cd_compiler.imported_classes = new_table(8);
-                    run_file_imports_only(&cd_compiler, find_file_ast_by_filename(cd_compiler.filename));
+                    int f_idx = find_file_index_by_filename(cd_compiler.filename);
+                    cd_compiler.class_bindings = (f_idx >= 0) ? file_bindings[f_idx] : new_table(16);
                     compile_class_body(&cd_compiler, compile_targets[i]);
                 }
             }
@@ -382,6 +403,7 @@ int main(int argc, char** argv) {
         Compiler script_compiler;
         init_compiler(&script_compiler, &script_chunk);
         script_compiler.filename = parsed_je[i]->loc.filename;
+        script_compiler.project_dir = project_dir;
         script_compiler.output_dir = project_dir;
         script_compiler.defined_class = shared_classes;
 

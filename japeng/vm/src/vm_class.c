@@ -27,6 +27,17 @@ ObjClass* vm_new_class(Symbol* name, ObjClass* superclass)
         klass->field_names    = NULL;
     }
 
+    if (superclass != NULL && superclass->delegate_count > 0 && superclass->delegate_cids != NULL) {
+        klass->delegate_count = superclass->delegate_count;
+        klass->delegate_cids  = (Symbol**)malloc(sizeof(Symbol*) * klass->delegate_count);
+        for (uint16_t i = 0; i < klass->delegate_count; i++) {
+            klass->delegate_cids[i] = superclass->delegate_cids[i];
+        }
+    } else {
+        klass->delegate_count = 0;
+        klass->delegate_cids  = NULL;
+    }
+
     // 静的フィールドのゼロ初期化
     klass->static_field_count = 0;
     klass->static_fields      = NULL;
@@ -122,5 +133,6 @@ void vm_free_class(ObjClass* klass)
         }
         free(klass->interface_table);
     }
+    if (klass->delegate_cids != NULL) free(klass->delegate_cids);
     free(klass);
 }

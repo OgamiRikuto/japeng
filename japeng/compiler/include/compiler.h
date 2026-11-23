@@ -89,6 +89,7 @@ void declare_class_signatures(Compiler* c, ASTNode* node);
 void compile_class_body(Compiler* c, ASTNode* node);
 void compile_class_def(Compiler* c, ASTNode* node);
 void compile_import(Compiler* c, ASTNode* node);
+void import_same_directory_classes(Compiler* c, const char* cur_filepath);
 void run_file_imports(Compiler* c, ASTNode* node);
 
 

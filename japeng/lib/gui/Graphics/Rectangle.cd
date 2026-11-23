@@ -1,5 +1,4 @@
-import "std/Math/Point";
-import "gui/Graphics/Shape";
+from "std/Math" import Point;
 
 class Rectangle based Shape:
     pos: Point;
@@ -19,25 +18,30 @@ class Rectangle based Shape:
     updateVertices: Function = [
         x: Float = pos.x;
         y: Float = pos.y;
-        cachedVertices = L[
-            Point(x, y),
-            Point(x + width, y),
-            Point(x + width, y + height),
-            Point(x, y + height)
+        if (cachedVertices == null) [
+            cachedVertices = L[
+                Point(x, y),
+                Point(x + width, y),
+                Point(x + width, y + height),
+                Point(x, y + height)
+            ];
+            return;
         ];
+        cachedVertices[0].change(x, y);
+        cachedVertices[1].change(x + width, y);
+        cachedVertices[2].change(x + width, y + height);
+        cachedVertices[3].change(x, y + height);
     ];
 
     move: Function = [
         arg dx: Float, dy: Float;
-        pos.x = pos.x + dx;
-        pos.y = pos.y + dy;
+        pos.change(pos.x + dx, pos.y + dy);
         self.updateVertices;
     ];
 
     moveTo: Function = [
         arg x: Float, y: Float;
-        pos.x = x;
-        pos.y = y;
+        pos.change(x, y);
         self.updateVertices;
     ];
 

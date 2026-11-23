@@ -1,6 +1,5 @@
 import "gui/Window";
-import "std/Math/Point";
-import "gui/Graphics/Drawable";
+from "std/Math" import Point;
 
 class Shape based Object implements Drawable:
     color: Integer;

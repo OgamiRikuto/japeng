@@ -1,0 +1,8 @@
+乱数型: Random
+
+シード: seed
+整数乱数: randint
+小数乱数: randfloat
+確率判定: chance
+シャッフル: shuffle
+ガウス乱数: gaussian

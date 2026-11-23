@@ -23,11 +23,11 @@ Symbol* new_string(const char* chars, int length)
     return string;
 }
 
-ObjCallSite* new_call_site(Symbol* interface_name, uint16_t method_index) 
-{
+ObjCallSite* new_call_site(Symbol* interface_name, Symbol* canonical_id, uint16_t method_index) {
     ObjCallSite* cs = (ObjCallSite*)malloc(sizeof(ObjCallSite));
     cs->header.type = OBJ_CALL_SITE;
     cs->interface_name = interface_name;
+    cs->canonical_id = canonical_id;
     cs->method_index = method_index;
     return cs;
 }

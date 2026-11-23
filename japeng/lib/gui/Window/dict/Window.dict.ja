@@ -1,0 +1,18 @@
+ウィンドウ型: Window
+
+ポインタ上: ptr_hi
+ポインタ下: ptr_lo
+
+初期化: init
+閉じるか: shouldClose
+イベント入力: pollEvents
+入れ替え: swapBuffer
+消去: clear
+閉じる: close
+横幅: width
+縦幅: height
+サイズ設定: setSize
+位置設定: setPosition
+タイトル設定: setTitle
+線描画: drawLine
+塗りつぶし: fillPolygon

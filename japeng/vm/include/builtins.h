@@ -22,8 +22,9 @@ void vm_define_static_native(ObjClass* klass, const char* name, NativeFn func);
 void register_file_natives(ObjClass* klass);
 void register_clock_natives(ObjClass* klass);
 void register_random_natives(ObjClass* klass);
-
+#ifndef __EMSCRIPTEN__
 void register_window_natives(ObjClass* klass);
 void register_input_natives(ObjClass* klass);
 void register_key_natives(ObjClass* klass);
+#endif
 #endif

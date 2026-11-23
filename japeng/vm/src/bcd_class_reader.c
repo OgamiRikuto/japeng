@@ -13,6 +13,13 @@
 #include <dirent.h>
 
 Value vm_read_value(FILE* fp, Symbol** pool, VM* vm);
+static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count, VM* vm);
+static bool  read_chunk_data_with_count(FILE* fp, Chunk* chunk, Symbol** pool, uint32_t pool_count, VM* vm);
+
+static inline Symbol* pool_get(Symbol** pool, uint32_t pool_count, uint32_t id) {
+    if (pool == NULL || id == 0xFFFFFFFF || id >= pool_count) return NULL;
+    return pool[id];
+}
 
 static Symbol** load_string_pool(FILE* fp, uint32_t* out_count) {
     uint32_t count;
@@ -32,7 +39,7 @@ static Symbol** load_string_pool(FILE* fp, uint32_t* out_count) {
     return pool;
 }
 
-bool vm_read_chunk_data(FILE* fp, Chunk* chunk, Symbol** pool, VM* vm) {
+static bool read_chunk_data_with_count(FILE* fp, Chunk* chunk, Symbol** pool, uint32_t pool_count, VM* vm) {
     uint32_t code_count;
     if (fread(&code_count, sizeof(uint32_t), 1, fp) != 1) return false;
 
@@ -46,12 +53,16 @@ bool vm_read_chunk_data(FILE* fp, Chunk* chunk, Symbol** pool, VM* vm) {
     chunk->constant_count = chunk->constant_capacity = (int)const_count;
     chunk->constants = (Value*)malloc(sizeof(Value) * const_count);
     for (uint32_t i = 0; i < const_count; i++) {
-        chunk->constants[i] = vm_read_value(fp, pool, vm);
+        chunk->constants[i] = read_value_with_count(fp, pool, pool_count, vm);
     }
     return true;
 }
 
-static ObjFunction* read_function(FILE* fp, Symbol** pool, VM* vm) {
+bool vm_read_chunk_data(FILE* fp, Chunk* chunk, Symbol** pool, VM* vm) {
+    return read_chunk_data_with_count(fp, chunk, pool, 0xFFFFFFFF, vm);
+}
+
+static ObjFunction* read_function(FILE* fp, Symbol** pool, uint32_t pool_count, VM* vm) {
     uint8_t arity;
     uint16_t up_count;
     fread(&arity, sizeof(uint8_t), 1, fp);
@@ -74,11 +85,11 @@ static ObjFunction* read_function(FILE* fp, Symbol** pool, VM* vm) {
         fn->upvalues = NULL;
     }
 
-    vm_read_chunk_data(fp, chunk, pool, vm);
+    read_chunk_data_with_count(fp, chunk, pool, pool_count, vm);
     return fn;
 }
 
-Value vm_read_value(FILE* fp, Symbol** pool, VM* vm) 
+static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count, VM* vm) 
 {
     uint8_t tag;
     if (fread(&tag, sizeof(uint8_t), 1, fp) != 1) return make_nil();
@@ -91,15 +102,15 @@ Value vm_read_value(FILE* fp, Symbol** pool, VM* vm)
         case BCD_VAL_STRING: {
             uint32_t id;
             fread(&id, sizeof(uint32_t), 1, fp);
-            Symbol* s = pool[id];
-            // VM 用の GC ヒープ文字列 (32B Slot) を生成
+            Symbol* s = pool_get(pool, pool_count, id);
+            if (s == NULL) return make_nil();
             ObjString* str = gc_new_string(&vm->heap, s->chars, s->length);
             return make_obj((Obj*)str);
         }
         case BCD_VAL_CLASS_REF: {
             uint32_t id;
             fread(&id, sizeof(uint32_t), 1, fp);
-            Symbol* cname = pool[id];
+            Symbol* cname = pool_get(pool, pool_count, id);
             if (cname == NULL) return make_nil();
             ObjClass* klass = vm_resolve_class(vm, cname);
             return make_obj((Obj*)klass);
@@ -107,34 +118,46 @@ Value vm_read_value(FILE* fp, Symbol** pool, VM* vm)
         case BCD_VAL_BIGINT: {
             uint32_t id;
             fread(&id, sizeof(uint32_t), 1, fp);
-            Symbol* s = pool[id];
+            Symbol* s = pool_get(pool, pool_count, id);
+            if (s == NULL) return make_nil();
             return make_obj((Obj*)new_bi_from_string(s->chars, s->length));
         }
         case BCD_VAL_DECIMAL: {
             uint32_t id; int32_t scale;
             fread(&id, sizeof(uint32_t), 1, fp);
             fread(&scale, sizeof(int32_t), 1, fp);
-            Symbol* s = pool[id];
+            Symbol* s = pool_get(pool, pool_count, id);
+            if (s == NULL) return make_nil();
             BigInteger* mantissa = new_bi_from_string(s->chars, s->length);
             return make_obj((Obj*)gc_new_decimal(&vm->heap, mantissa, scale));
         }
         case BCD_VAL_FUNCTION: {
-            ObjFunction* fn = read_function(fp, pool, vm);
+            ObjFunction* fn = read_function(fp, pool, pool_count, vm);
             return make_obj((Obj*)fn);
         }
         case BCD_VAL_CALL_SITE: {
-            uint32_t id;
+            uint32_t name_id, cid_id;
             uint16_t method_idx;
-            fread(&id, sizeof(uint32_t), 1, fp);
+            fread(&name_id, sizeof(uint32_t), 1, fp);
+            fread(&cid_id, sizeof(uint32_t), 1, fp);
             fread(&method_idx, sizeof(uint16_t), 1, fp);
-            ObjCallSite* cs = new_call_site(pool[id], method_idx);
+            ObjCallSite* cs = new_call_site(
+                pool_get(pool, pool_count, name_id),
+                pool_get(pool, pool_count, cid_id),
+                method_idx
+            );
             return make_obj((Obj*)cs);
         }
         default: return make_nil();
     }
 }
 
-ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path) 
+Value vm_read_value(FILE* fp, Symbol** pool, VM* vm)
+{
+    return read_value_with_count(fp, pool, 0xFFFFFFFF, vm);
+}
+
+static ObjClass* vm_load_class_bcd_with_cid(VM* vm, const char* bcd_path, Symbol* canonical_id)
 {
     FILE* fp = fopen(bcd_path, "rb");
     if (!fp) return NULL;
@@ -155,8 +178,9 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
     fread(&name_id, sizeof(uint32_t), 1, fp);
     fread(&super_id, sizeof(uint32_t), 1, fp);
 
-    Symbol* class_name = pool[name_id];
-    Symbol* super_name = (super_id != 0xFFFFFFFF) ? pool[super_id] : NULL;
+    Symbol* class_name = pool_get(pool, pool_count, name_id);
+    Symbol* super_name = pool_get(pool, pool_count, super_id);
+    if (class_name == NULL) { free(pool); fclose(fp); return NULL; }
 
     ObjClass* superclass = NULL;
     if (super_name != NULL && vm != NULL) {
@@ -164,7 +188,6 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
         if (table_get(vm->globals, super_name, &super_val)) {
             superclass = (ObjClass*)as_obj(super_val);
         } else {
-            // 親クラスも芋づる式に遅延解決！
             superclass = vm_resolve_class(vm, super_name);
         }
     }
@@ -172,12 +195,17 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
         superclass = vm->class_object;
     }
 
-    // 委譲リストの読み飛ばし
-    uint16_t del_count;
+    // 委譲リスト
+    uint16_t del_count = 0;
     fread(&del_count, sizeof(uint16_t), 1, fp);
-    for (int i = 0; i < del_count; i++) {
-        uint32_t did;
-        fread(&did, sizeof(uint32_t), 1, fp);
+    Symbol** temp_del_cids = NULL;
+    if (del_count > 0) {
+        temp_del_cids = (Symbol**)malloc(sizeof(Symbol*) * del_count);
+        for (int i = 0; i < del_count; i++) {
+            uint32_t did = 0xFFFFFFFF;
+            fread(&did, sizeof(uint32_t), 1, fp);
+            temp_del_cids[i] = pool_get(pool, pool_count, did);
+        }
     }
 
     // フィールド読み込み
@@ -194,15 +222,36 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
             uint8_t flags;
             fread(&fn_id, sizeof(uint32_t), 1, fp);
             fread(&flags, sizeof(uint8_t), 1, fp);
-            temp_field_names[i]    = pool[fn_id];
-            temp_default_values[i] = vm_read_value(fp, pool, vm);
+            temp_field_names[i]    = pool_get(pool, pool_count, fn_id);
+            temp_default_values[i] = read_value_with_count(fp, pool, pool_count, vm);
         }
     }
 
+    // クラスインスタンス化
     ObjClass* klass = vm_new_class(class_name, superclass);
+    if (canonical_id != NULL) {
+        klass->canonical_id = canonical_id;
+    }
+    if (del_count > 0) {
+        uint16_t base_del = klass->delegate_count;
+        uint16_t total_del = base_del + del_count;
+        klass->delegate_cids = (Symbol**)realloc(klass->delegate_cids, sizeof(Symbol*) * total_del);
+        for (uint16_t i = 0; i < del_count; i++) {
+            klass->delegate_cids[base_del + i] = temp_del_cids[i];
+        }
+        klass->delegate_count = total_del;
+        free(temp_del_cids);
+    }
 
+    // vtable を読む前に先行登録（自己参照・循環参照による無限ロード防止）
     if (vm != NULL) {
-        table_set(vm->globals, class_name, make_obj((Obj*)klass));
+        if (canonical_id != NULL) {
+            table_set(vm->globals, canonical_id, make_obj((Obj*)klass));
+        }
+        Value existing;
+        if (!table_get(vm->globals, class_name, &existing)) {
+            table_set(vm->globals, class_name, make_obj((Obj*)klass));
+        }
     }
 
     if (f_count > 0) {
@@ -236,10 +285,12 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
         fread(&mname_id, sizeof(uint32_t), 1, fp);
         fread(&kind, sizeof(uint8_t), 1, fp);
 
-        klass->vtable_names[i] = pool[mname_id];
+        klass->vtable_names[i] = pool_get(pool, pool_count, mname_id);
         if (kind == 1) {
-            ObjFunction* fn = read_function(fp, pool, vm);
+            ObjFunction* fn = read_function(fp, pool, pool_count, vm);
             klass->vtable[i] = make_obj((Obj*)fn);
+        } else if (superclass != NULL && i < superclass->vtable_count) {
+            klass->vtable[i] = superclass->vtable[i];
         }
     }
 
@@ -253,7 +304,6 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
     klass->interface_table = NULL;
 
     if (iface_cnt > 0) {
-        // 負荷率 50% 以下を保つ 2^n の容量を計算 (最低 4)
         uint16_t cap = 4;
         while (cap < iface_cnt * 2) cap *= 2;
         klass->interface_capacity = cap;
@@ -264,22 +314,25 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
         for (uint16_t i = 0; i < iface_cnt; i++) {
             uint32_t iface_name_id;
             fread(&iface_name_id, sizeof(uint32_t), 1, fp);
-            Symbol* iface_name = pool[iface_name_id];
+            Symbol* iface_name = pool_get(pool, pool_count, iface_name_id);
 
             uint16_t m_cnt;
             fread(&m_cnt, sizeof(uint16_t), 1, fp);
             uint16_t* slots = (uint16_t*)malloc(sizeof(uint16_t) * m_cnt);
             fread(slots, sizeof(uint16_t), m_cnt, fp);
 
-            // ハッシュ値でオープンアドレス法挿入
-            uint32_t idx = iface_name->hash & klass->interface_mask;
-            while (klass->interface_table[idx].interface_name != NULL) {
-                idx = (idx + 1) & klass->interface_mask;
-            }
+            if (iface_name != NULL) {
+                uint32_t idx = iface_name->hash & klass->interface_mask;
+                while (klass->interface_table[idx].interface_name != NULL) {
+                    idx = (idx + 1) & klass->interface_mask;
+                }
 
-            klass->interface_table[idx].interface_name = iface_name;
-            klass->interface_table[idx].method_count = m_cnt;
-            klass->interface_table[idx].vtable_slots = slots;
+                klass->interface_table[idx].interface_name = iface_name;
+                klass->interface_table[idx].method_count = m_cnt;
+                klass->interface_table[idx].vtable_slots = slots;
+            } else {
+                free(slots);
+            }
         }
     }
     
@@ -292,8 +345,8 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
         for (int i = 0; i < sf_count; i++) {
             uint32_t sfn_id;
             fread(&sfn_id, sizeof(uint32_t), 1, fp);
-            klass->static_field_names[i] = pool[sfn_id];
-            klass->static_fields[i]      = vm_read_value(fp, pool, vm);
+            klass->static_field_names[i] = pool_get(pool, pool_count, sfn_id);
+            klass->static_fields[i]      = read_value_with_count(fp, pool, pool_count, vm);
         }
     } else {
         klass->static_field_count = 0;
@@ -314,9 +367,9 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
             fread(&smname_id, sizeof(uint32_t), 1, fp);
             fread(&kind, sizeof(uint8_t), 1, fp);
 
-            klass->static_method_names[i] = pool[smname_id];
+            klass->static_method_names[i] = pool_get(pool, pool_count, smname_id);
             if (kind == 1) {
-                ObjFunction* fn = read_function(fp, pool, vm);
+                ObjFunction* fn = read_function(fp, pool, pool_count, vm);
                 klass->static_methods[i] = make_obj((Obj*)fn);
             } else {
                 klass->static_methods[i] = make_nil();
@@ -334,11 +387,12 @@ ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
 
     bind_native_class_if_needed(klass);
 
-    if (vm != NULL) {
-        table_set(vm->globals, class_name, make_obj((Obj*)klass));
-    }
-
     return klass;
+}
+
+ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)
+{
+    return vm_load_class_bcd_with_cid(vm, bcd_path, NULL);
 }
 
 static bool bcd_file_exists(const char* path) {
@@ -346,21 +400,19 @@ static bool bcd_file_exists(const char* path) {
     return (stat(path, &st) == 0 && !S_ISDIR(st.st_mode));
 }
 
-// ディレクトリ配下を再帰的に探索して .je_cache/<ClassName>.bcd を見つける
+// ディレクトリ配下を再帰的に探索して .je_cache/<ClassName>.bcd を見つける（フォールバック用）
 static bool find_bcd_recursive(const char* dir_path, const char* class_name, char* out_path, size_t max_len) {
-    // 1. このディレクトリ直下の .je_cache/<ClassName>.bcd を確認
     get_cache_filepath(dir_path, class_name, "bcd", out_path, max_len);
     if (bcd_file_exists(out_path)) {
         return true;
     }
 
-    // 2. サブディレクトリを再帰探索
     DIR* dir = opendir(dir_path);
     if (!dir) return false;
 
     struct dirent* entry;
     while ((entry = readdir(dir)) != NULL) {
-        if (entry->d_name[0] == '.') continue; // ".", "..", ".je_cache" 等をスキップ
+        if (entry->d_name[0] == '.') continue;
         if (strcmp(entry->d_name, "dict") == 0) continue;
 
         char sub_path[1024];
@@ -383,7 +435,7 @@ ObjClass* vm_resolve_class(VM* vm, Symbol* class_name)
 {
     if (vm == NULL || class_name == NULL) return NULL;
 
-    // 1. すでに globals にロード済みならそれを返す
+    // 1. すでに globals にロード済みならそれを返す（短い名前・戸籍IDの両方に対応）
     Value existing_val;
     if (table_get(vm->globals, class_name, &existing_val)) {
         return (ObjClass*)as_obj(existing_val);
@@ -391,14 +443,53 @@ ObjClass* vm_resolve_class(VM* vm, Symbol* class_name)
 
     char bcd_path[1024];
 
-    // 2. プロジェクトディレクトリ配下を再帰探索
+    // 2. 戸籍ID ("proj:...", "lib:...", "pkg:...", "builtin::...") が渡された場合は一発特定
+    if (strstr(class_name->chars, "::") != NULL) {
+        // 起動時に vm->globals へ登録済みの組み込みクラス (List, String, Integer 等) を優先
+        if (strncmp(class_name->chars, "builtin::", 9) == 0) {
+            Symbol* short_sym = intern_cstr(class_name->chars + 9);
+            if (table_get(vm->globals, short_sym, &existing_val)) {
+                ObjClass* builtin_cls = (ObjClass*)as_obj(existing_val);
+                if (builtin_cls != NULL) {
+                    builtin_cls->canonical_id = class_name;
+                    table_set(vm->globals, class_name, existing_val);
+                    return builtin_cls;
+                }
+            }
+        }
+
+        if (resolve_bcd_path_from_canonical_id(class_name->chars, vm->project_dir, bcd_path, sizeof(bcd_path))) {
+            if (bcd_file_exists(bcd_path)) {
+                ObjClass* loaded = vm_load_class_bcd_with_cid(vm, bcd_path, class_name);
+                if (loaded != NULL) {
+                    loaded->canonical_id = class_name;
+                    table_set(vm->globals, class_name, make_obj((Obj*)loaded));
+                }
+                return loaded;
+            }
+        }
+        if (strncmp(class_name->chars, "proj:", 5) == 0 && vm->project_dir != NULL) {
+            const char* sep = strstr(class_name->chars, "::");
+            if (sep != NULL && sep[2] != '\0') {
+                size_t rel_len = (size_t)(sep - (class_name->chars + 5));
+                char expected_suffix[512];
+                snprintf(expected_suffix, sizeof(expected_suffix), "/%.*s.bcd", (int)rel_len, class_name->chars + 5);
+                if (find_bcd_recursive(vm->project_dir, sep + 2, bcd_path, sizeof(bcd_path)) &&
+                    strstr(bcd_path, expected_suffix) != NULL) {
+                    return vm_load_class_bcd_with_cid(vm, bcd_path, class_name);
+                }
+            }
+        }
+        return NULL;
+    }
+
+    // 3. レガシーフォールバック（短いクラス名で呼ばれた場合）
     if (vm->project_dir != NULL) {
         if (find_bcd_recursive(vm->project_dir, class_name->chars, bcd_path, sizeof(bcd_path))) {
             return vm_load_class_bcd(vm, bcd_path);
         }
     }
 
-    // 3. 標準ライブラリ (lib/ 全体: std/..., gui/... をすべて自動探索)
     const char* stdlib_dir = get_japeng_lib_dir();
     if (stdlib_dir != NULL) {
         if (find_bcd_recursive(stdlib_dir, class_name->chars, bcd_path, sizeof(bcd_path))) {
@@ -409,7 +500,6 @@ ObjClass* vm_resolve_class(VM* vm, Symbol* class_name)
         return vm_load_class_bcd(vm, bcd_path);
     }
 
-    // 4. ユーザーパッケージ (~/.japeng/packages/)
     const char* home = getenv("HOME");
     if (home != NULL) {
         char pkg_dir[1024];

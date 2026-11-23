@@ -19,29 +19,33 @@ typedef struct ObjClass {
     Symbol*          name;
     Symbol*          canonical_id;
     struct ObjClass* superclass;
-    
+
     // フィールド情報
     uint32_t         field_count;
     Value*           default_values;
     Symbol**         field_names;
 
-    // 静的フィールド実体
-    uint32_t         static_field_count;
-    Value*           static_fields;
-    Symbol**         static_field_names;
+    // 委譲元クラス情報 (canonical_id 配列)
+    uint16_t         delegate_count;
+    Symbol**         delegate_cids;
 
-    // メソッドディスパッチ用
+    // メソッドディスパッチ用 vtable
     uint16_t         vtable_count;
     uint16_t         vtable_capacity;
     Value*           vtable;
     Symbol**         vtable_names;
 
-    // 静的メソッドディスパッチ用
+    // 静的フィールド・静的メソッド
+    uint32_t         static_field_count;
+    Value*           static_fields;
+    Symbol**         static_field_names;
+
     uint16_t         static_method_count;
     uint16_t         static_method_capacity;
     Value*           static_methods;
     Symbol**         static_method_names;
 
+    // インターフェース対応表 (canonical_id をキーとするオープンアドレスハッシュ表)
     bool             is_interface;
     uint16_t         interface_count;
     uint16_t         interface_capacity;

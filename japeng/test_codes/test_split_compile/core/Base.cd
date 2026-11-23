@@ -1,0 +1,12 @@
+class Base based Object:
+    id: Integer;
+
+    init: Function = [
+        arg v: Integer;
+        id = v;
+    ];
+
+    base_info: Function = [
+        ret String;
+        return "Base(id={id})";
+    ];

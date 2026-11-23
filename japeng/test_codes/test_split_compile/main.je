@@ -1,0 +1,11 @@
+from "core" import Shape;
+from "ui" import Shape as UiShape;
+
+c: Shape = Shape(100, 42);
+u: UiShape = UiShape("Button", 12);
+
+(c.describe).println;
+(c.base_info).println;
+(u.render).println;
+
+return 0;

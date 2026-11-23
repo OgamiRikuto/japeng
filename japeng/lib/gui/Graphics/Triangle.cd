@@ -1,5 +1,4 @@
-import "std/Math/Point";
-import "gui/Graphics/Polygon";
+from "std/Math" import Point;
 
 class Triangle based Polygon:
     init: Function = [

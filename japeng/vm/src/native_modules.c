@@ -46,7 +46,7 @@ void bind_native_class_if_needed(ObjClass* klass)
         register_random_natives(klass);
         return;
     }
-
+#ifndef __EMSCRIPTEN__
     if (klass->name == sym_Window) {
         register_window_natives(klass);
         return;
@@ -61,6 +61,6 @@ void bind_native_class_if_needed(ObjClass* klass)
         register_key_natives(klass);
         return;
     }
-
+#endif
 
 }

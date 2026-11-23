@@ -1,0 +1,11 @@
+図形型: shape
+
+色: color
+塗りつぶしか: filled
+
+初期化: init
+色設定: setColor
+塗りつぶし設定: setFilled
+頂点集合: vertices
+描画: draw
+

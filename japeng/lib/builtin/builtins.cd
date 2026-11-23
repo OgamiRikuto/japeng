@@ -21,6 +21,7 @@ class String based Object:
     split: Function = [ arg seq: String = " "; ret List<String>; ];
     trim: Function = [ ret String; ];
     toString: Function = [ ret String; ];
+    toInteger: Function = [ ret Integer; ];
 
 class Boolean based Object:
     toString: Function = [ ret String; ];

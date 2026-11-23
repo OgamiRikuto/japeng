@@ -75,6 +75,7 @@ static bool native_file_read_line(VM* vm, uint8_t argc)
 
     if (linelen < 0) {
         if (line) free(line);
+
         ObjString* empty = gc_new_string(&vm->heap, "", 0);
         push(vm, make_obj((Obj*)empty));
         return true;
