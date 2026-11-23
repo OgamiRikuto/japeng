@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>発展・環境構築 | JapEng プログラミング体験環境</title>
+  <link rel="icon" type="image/svg+xml" href="./JapEng.svg">
+  <link rel="stylesheet" href="./assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="./index.html" class="brand">
+        <img src="./JapEng.svg" alt="JapEng ロゴ" class="brand-logo">
+        <span class="brand-title">JapEng</span>
+      </a>
+      <nav class="page-nav" aria-label="ページ切り替え">
+        <a href="./index.html" class="page-link">1. はじめに</a>
+        <a href="./playground.html" class="page-link">2. 解説＆実行</a>
+        <a href="./advanced.html" class="page-link is-active">3. 発展・環境構築</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="workspace" data-mode="guide">
+    <section class="pane pane-guide">
+      <div class="pane-header">
+        <div class="guide-header-left">
+          <button type="button" id="toggle-toc-btn" class="icon-btn">☰ 目次</button>
+          <span class="pane-title">3. 発展・ローカル開発環境の構築</span>
+        </div>
+      </div>
+
+      <div class="pane-body guide-layout">
+        <aside id="toc-sidebar" class="toc-sidebar">
+          <div class="toc-header">
+            <span>目次</span>
+            <div class="toc-actions">
+              <button type="button" id="toc-expand-all">全開</button>
+              <button type="button" id="toc-collapse-all">全閉</button>
+            </div>
+          </div>
+          <nav id="toc-nav" class="toc-nav"></nav>
+        </aside>
+
+        <div id="guide-scroll" class="guide-scroll">
+          <article id="guide-content" class="guide-content"><p>読み込み中...</p></article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./assets/doc-page.js"></script>
+  <script>
+    initDocPage(
+      "./docs/advanced.md",
+      `<div class="page-next-box"><a href="./playground.html" class="secondary-btn" style="text-decoration:none; padding:10px 20px;">◀ 2. 解説＆実行へ戻る</a></div>`
+    );
+  </script>
+</body>
+</html>

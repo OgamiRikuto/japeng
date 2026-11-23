@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JapEng プログラミング体験・学習環境</title>
+  <link rel="icon" type="image/svg+xml" href="./JapEng.svg">
+  <link rel="stylesheet" href="./assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="./index.html" class="brand">
+        <img src="./JapEng.svg" alt="JapEng ロゴ" class="brand-logo">
+        <span class="brand-title">JapEng</span>
+      </a>
+      <nav class="page-nav" aria-label="ページ切り替え">
+        <a href="./index.html" class="page-link">1. はじめに</a>
+        <a href="./playground.html" class="page-link is-active">2. 解説＆実行</a>
+        <a href="./advanced.html" class="page-link">3. 発展・環境構築</a>
+      </nav>
+    </div>
+
+    <!-- 既存の表示モード切替はそのまま -->
+    <nav class="view-modes" aria-label="表示モード切替">
+      <button type="button" class="mode-btn" data-mode="guide">📖 解説を読む</button>
+      <button type="button" class="mode-btn is-active" data-mode="split">📑 解説しながら書く</button>
+      <button type="button" class="mode-btn" data-mode="editor">💻 自由に書く</button>
+    </nav>
+  </header>
+    <!-- プレイグラウンド専用「4コース切り替えサブヘッダー」 -->
+  <div class="course-bar" role="navigation" aria-label="学習コース選択">
+    <span class="course-bar-label">学習コース：</span>
+    <div class="course-tabs">
+      <button type="button" class="course-tab is-active" data-course="beginner">
+        🌱 初心者向け（日本語）
+      </button>
+      <span class="course-divider" aria-hidden="true">|</span>
+      <button type="button" class="course-tab" data-course="exp-ja">
+        🇯🇵 経験者：日本語構文
+      </button>
+      <button type="button" class="course-tab" data-course="exp-en">
+        🇺🇸 経験者：英語構文
+      </button>
+      <button type="button" class="course-tab" data-course="exp-dual">
+        🔄 経験者：日英バイリンガル
+      </button>
+      <button type="button" id="reset-all-quizzes-btn" class="secondary-btn" style="margin-left:auto; font-size:12px; padding:3px 10px;">
+        ↺ 進捗リセット
+      </button>
+    </div>
+  </div>
+  <main id="workspace" class="workspace" data-mode="split">
+    <!-- 左ペイン：目次 ＋ 解説エリア -->
+    <section id="pane-guide" class="pane pane-guide">
+      <div class="pane-header">
+        <div class="guide-header-left">
+          <button type="button" id="toggle-toc-btn" class="icon-btn" title="目次の開閉">☰ 目次</button>
+          <span class="pane-title">言語仕様・プログラミング解説</span>
+        </div>
+        <button type="button" id="collapse-guide-btn" class="collapse-btn" title="解説エリアを縮小">◀ 縮小</button>
+      </div>
+
+      <div class="collapsed-strip" id="expand-guide-strip" title="クリックして解説を展開">
+        <span>▶ 解説を開く</span>
+      </div>
+
+      <div class="pane-body guide-layout">
+        <aside id="toc-sidebar" class="toc-sidebar">
+          <div class="toc-header">
+            <span>目次</span>
+            <div class="toc-actions">
+              <button type="button" id="toc-expand-all" title="すべての章を開く">全開</button>
+              <button type="button" id="toc-collapse-all" title="すべての章を閉じる">全閉</button>
+            </div>
+          </div>
+          <nav id="toc-nav" class="toc-nav" aria-label="目次"></nav>
+        </aside>
+
+        <div id="guide-scroll" class="guide-scroll">
+          <!-- guide.md から自動生成される領域 -->
+          <article id="guide-content" class="guide-content">
+            <p>解説を読み込み中...</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右ペイン：コードエディタ＆実行コンソール -->
+    <section id="pane-editor" class="pane pane-editor">
+      <div class="pane-header">
+        <div class="editor-controls">
+          <button type="button" id="collapse-editor-btn" class="collapse-btn" title="エディタを縮小">縮小 ▶</button>
+          <div class="lang-switch">
+            <label><input type="radio" name="lang" value="1" checked> 日本語 (.jje)</label>
+            <label><input type="radio" name="lang" value="0"> English (.je)</label>
+          </div>
+        </div>
+
+        <div class="run-actions">
+          <button type="button" id="clear-btn" class="secondary-btn">クリア</button>
+          <button type="button" id="run-btn" class="primary-btn" disabled>読み込み中...</button>
+        </div>
+      </div>
+
+      <div class="collapsed-strip" id="expand-editor-strip" title="クリックしてエディタを展開">
+        <span>◀ エディタを開く</span>
+      </div>
+
+      <div class="pane-body editor-workspace">
+        <div class="code-box">
+          <div class="section-label">
+            <span>コード入力</span>
+            <span class="shortcut-hint">Ctrl + Enter / Cmd + Enter で実行</span>
+          </div>
+          <div class="editor-wrapper">
+            <div id="line-numbers" class="line-numbers" aria-hidden="true">1</div>
+            <textarea id="editor" spellcheck="false" placeholder="ここに JapEng のコードを入力してください..."></textarea>
+          </div>
+        </div>
+
+        <div class="console-box">
+          <div class="section-label">
+            <span>実行結果</span>
+            <span id="status-badge" class="status-badge">準備中</span>
+          </div>
+          <pre id="output" class="console-output"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./assets/app.js"></script>
+  <script src="./wasm/japeng.js"></script>
+</body>
+</html>
