@@ -1,4 +1,6 @@
 #include "common.h"
+#include "bigint.h"
+#include "decimal.h"
 #include "ast.h"
 #include <math.h>
 

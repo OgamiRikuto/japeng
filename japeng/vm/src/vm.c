@@ -1,5 +1,7 @@
 #include "vm.h"
 #include "vm_calc.h"
+#include "vm_bigint.h"
+#include "vm_decimal.h"
 #include "bcd_class_reader.h"
 #include "common.h"
 #include "native.h"
@@ -787,10 +789,10 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         push(vm, make_int(res));
                         break;
                     }
-                    push(vm, make_obj((Obj*)bi_from_i64((int64_t)ia + (int64_t)ib)));
+                    push(vm, make_obj((Obj*)vm_bi_from_i64(&vm->heap, (int64_t)ia + (int64_t)ib)));
                     break;
                 }
-                push(vm, calc_add_int_slow(a, b));
+                push(vm, calc_add_int_slow(&vm->heap, a, b));
                 break;
             }
             case OP_SUB_INT: {
@@ -802,10 +804,10 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         push(vm, make_int(res));
                         break;
                     }
-                    push(vm, make_obj((Obj*)bi_from_i64((int64_t)ia - (int64_t)ib)));
+                    push(vm, make_obj((Obj*)vm_bi_from_i64(&vm->heap, (int64_t)ia - (int64_t)ib)));
                     break;
                 }
-                push(vm, calc_sub_int_slow(a, b));
+                push(vm, calc_sub_int_slow(&vm->heap, a, b));
                 break;
             }
             case OP_MUL_INT: {
@@ -818,7 +820,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         break;
                     }
                 }
-                push(vm, calc_mul_int_slow(a, b));
+                push(vm, calc_mul_int_slow(&vm->heap, a, b));
                 break;
             }
             case OP_DIV_INT: {
@@ -831,13 +833,13 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         return INTERPRET_RUNTIME_ERROR;
                     }
                     if (ia == INT32_MIN && ib == -1) {
-                        push(vm, make_obj((Obj*)bi_from_i64(-(int64_t)INT32_MIN)));
+                        push(vm, make_obj((Obj*)vm_bi_from_i64(&vm->heap, -(int64_t)INT32_MIN)));
                         break;
                     }
                     push(vm, make_int(ia / ib));
                     break;
                 }
-                push(vm, calc_div_int_slow(a, b));
+                push(vm, calc_div_int_slow(&vm->heap, a, b));
                 break;
             }
             case OP_REM_INT: {
@@ -852,7 +854,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     push(vm, make_int(ia % ib));
                     break;
                 }
-                push(vm, calc_rem_int_slow(a, b));
+                push(vm, calc_rem_int_slow(&vm->heap, a, b));
                 break;
             }
             case OP_EQUAL_INT: {
@@ -945,29 +947,28 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_ADD_DEC: {
                 ObjDecimal* b = as_decimal(pop(vm));
                 ObjDecimal* a = as_decimal(pop(vm));
-                push(vm, make_obj((Obj*)dec_add(a, b)));
+                push(vm, make_obj((Obj*)vm_dec_add(&vm->heap, a, b)));
                 break;
             }
             case OP_SUB_DEC: {
                 ObjDecimal* b = as_decimal(pop(vm));
                 ObjDecimal* a = as_decimal(pop(vm));
-                push(vm, make_obj((Obj*)dec_sub(a, b)));
+                push(vm, make_obj((Obj*)vm_dec_sub(&vm->heap, a, b)));
                 break;
             }
             case OP_MUL_DEC: {
                 ObjDecimal* b = as_decimal(pop(vm));
                 ObjDecimal* a = as_decimal(pop(vm));
-                push(vm, make_obj((Obj*)dec_mul(a, b)));
+                push(vm, make_obj((Obj*)vm_dec_mul(&vm->heap, a, b)));
                 break;
             }
             case OP_DIV_DEC: {
                 ObjDecimal* b = as_decimal(pop(vm));
                 ObjDecimal* a = as_decimal(pop(vm));
-                push(vm, make_obj((Obj*)dec_div(a, b, 28))); // 規定精度 28 桁
+                push(vm, make_obj((Obj*)vm_dec_div(&vm->heap, a, b, 28)));
                 break;
             }
-
-            // --- 文字列結合 ---
+                // --- 文字列結合 ---
             case OP_CONCAT: {
                 Value b = pop(vm);
                 Value a = pop(vm);
@@ -1018,7 +1019,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     break;
                 }
                 if (is_int(b)) {
-                    push(vm, make_obj((Obj*)bi_shl((BigInteger*)as_obj(a), (size_t)as_int(b))));
+                    push(vm, make_obj((Obj*)vm_bi_shl(&vm->heap, (ObjBigInt*)as_obj(a), (size_t)as_int(b))));
                     break;
                 }
                 push(vm, make_int(0));
@@ -1032,7 +1033,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     break;
                 }
                 if (is_int(b)) {
-                    push(vm, make_obj((Obj*)bi_shr((BigInteger*)as_obj(a), (size_t)as_int(b))));
+                    push(vm, make_obj((Obj*)vm_bi_shr(&vm->heap, (ObjBigInt*)as_obj(a), (size_t)as_int(b))));
                     break;
                 }
                 push(vm, make_int(0));
@@ -1318,13 +1319,17 @@ static void print_stack(VM* vm) {
                         break;
                     }
                     case OBJ_BIGINTEGER: {
-                        BigInteger* bi = (BigInteger*)obj;
-                        fprintf(stderr, "%s", bi_to_string(bi, NULL));
+                        ObjBigInt* bi = (ObjBigInt*)obj;
+                        char* s = vm_bi_to_string(bi, NULL);
+                        fprintf(stderr, "%s", s);
+                        free(s);
                         break;
                     }
                     case OBJ_DECIMAL: {
                         ObjDecimal* dec = (ObjDecimal*)obj;
-                        fprintf(stderr, "%s", dec_toString(dec, NULL));
+                        char* s = vm_dec_to_string(dec, NULL);
+                        fprintf(stderr, "%s", s);
+                        free(s);
                         break;
                     }
                     case OBJ_STRING: {

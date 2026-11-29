@@ -2,8 +2,8 @@
 #include "bcd_class_reader.h"
 #include "bcd.h"
 #include "chunk.h"
-#include "bigint.h"
-#include "decimal.h"
+#include "vm_bigint.h"
+#include "vm_decimal.h"
 #include "table.h"
 #include "gc_heap.h"
 #include <stdio.h>
@@ -120,7 +120,7 @@ static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count,
             fread(&id, sizeof(uint32_t), 1, fp);
             Symbol* s = pool_get(pool, pool_count, id);
             if (s == NULL) return make_nil();
-            return make_obj((Obj*)new_bi_from_string(s->chars, s->length));
+            return make_obj((Obj*)vm_new_bi_from_string(&vm->heap, s->chars, s->length));
         }
         case BCD_VAL_DECIMAL: {
             uint32_t id; int32_t scale;
@@ -128,7 +128,7 @@ static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count,
             fread(&scale, sizeof(int32_t), 1, fp);
             Symbol* s = pool_get(pool, pool_count, id);
             if (s == NULL) return make_nil();
-            BigInteger* mantissa = new_bi_from_string(s->chars, s->length);
+            ObjBigInt* mantissa = vm_new_bi_from_string(&vm->heap, s->chars, s->length);
             return make_obj((Obj*)gc_new_decimal(&vm->heap, mantissa, scale));
         }
         case BCD_VAL_FUNCTION: {

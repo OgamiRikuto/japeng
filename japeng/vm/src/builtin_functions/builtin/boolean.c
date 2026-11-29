@@ -1,6 +1,7 @@
 #include "common.h"
 #include "vm.h"
 #include "builtins.h"
+#include <string.h>
 
 static bool native_boolean_toString(VM* vm, uint8_t arg_count)
 {

@@ -45,9 +45,15 @@ static void mark_object(GCHeap* heap, void* ptr, bool is_minor) {
             }
             break;
         }
+        case OBJ_DECIMAL: {
+            ObjDecimal* dec = (ObjDecimal*)slot;
+            if (dec->mantissa != NULL) {
+                mark_object(heap, dec->mantissa, is_minor);
+            }
+            break;
+        }
         case OBJ_STRING:
-        case OBJ_BIGINTEGER: // ★ OBJ_BIGINTEGER に修正
-        case OBJ_DECIMAL:
+        case OBJ_BIGINTEGER:
             break;
         default:
             break;
@@ -65,6 +71,10 @@ static void mark_roots(VM* vm, bool is_minor) {
         if (vm->frames[i].closure != NULL) {
             mark_object(&vm->heap, vm->frames[i].closure, is_minor);
         }
+    }
+
+    for (int i = 0; i < vm->heap.temp_root_count; i++) {
+        mark_object(&vm->heap, vm->heap.temp_roots[i], is_minor);
     }
 
     if (is_minor) {
@@ -126,14 +136,17 @@ static void free_external_buffer(GCHeap* heap, Slot* slot) {
             }
             break;
         }
-        case OBJ_DECIMAL: {
-            ObjDecimal* dec = (ObjDecimal*)slot;
-            if (dec->mantissa != NULL) {
-                free_bi(dec->mantissa);
-                dec->mantissa = NULL;
+        case OBJ_BIGINTEGER: {
+            ObjBigInt* bi = (ObjBigInt*)slot;
+            if (bi->digits != NULL) {
+                slab_free(&heap->slab, bi->digits, sizeof(uint32_t) * bi->capacity);
+                bi->digits = NULL;
             }
             break;
         }
+        case OBJ_DECIMAL:
+            // mantissa は別の 32B スロットとして独立管理されるため何もしない
+            break;
         default:
             break;
     }

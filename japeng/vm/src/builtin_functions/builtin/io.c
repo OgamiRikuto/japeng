@@ -1,73 +1,78 @@
 #include "builtins.h"
 #include "vm.h"
 #include "common.h"
+#include "vm_bigint.h"
+#include "vm_decimal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
 
-static void print_value(Value value)
+
+
+static void print_value(Value value, FILE *fp)
 {
     if (is_int(value)) {
-        printf("%d", as_int(value));
+        fprintf(fp, "%d", as_int(value));
     } else if (is_float(value)) {
-        printf("%g", as_float(value));
+        fprintf(fp, "%g", as_float(value));
     } else if (is_bool(value)) {
-        printf("%s", as_bool(value) ? "true" : "false");
+        fprintf(fp, "%s", as_bool(value) ? "true" : "false");
     } else if (is_nil(value)) {
-        printf("nil");
+        fprintf(fp, "nil");
     } else if (is_obj(value)) {
         Obj* obj = as_obj(value);
         if (obj == NULL) {
-            printf("nil");
+            fprintf(fp, "nil");
             return;
         }
         switch (obj->type) {
             case OBJ_BIGINTEGER: {
-                char* s = bi_to_string((BigInteger*)obj, NULL);
-                printf("%s", s);
+                char* s = vm_bi_to_string((ObjBigInt*)obj, NULL);
+                fprintf(fp, "%s", s);
                 free(s);
                 break;
             }
             case OBJ_DECIMAL: {
-                char* s = dec_toString((ObjDecimal*)obj, NULL);
-                printf("%s", s);
+                char* s = vm_dec_to_string((ObjDecimal*)obj, NULL);
+                fprintf(fp, "%s", s);
                 free(s);
                 break;
             }
             case OBJ_STRING: {
                 ObjString* str = (ObjString*)obj;
-                printf("%s", string_chars(str)); // ★ string_chars を使用
+                fprintf(fp, "%s", string_chars(str)); // ★ string_chars を使用
                 break;
             }
             case OBJ_LIST: {
                 ObjList* list = (ObjList*)obj;
-                printf("list: [ ");
+                fprintf(fp, "list: [ ");
                 for (int index = 0; index < list->size; index++) {
-                    print_value(list->elements[index]);
-                    printf(", ");
+                    print_value(list->elements[index], fp);
+                    fprintf(fp, ", ");
                 }
-                printf("]");
+                fprintf(fp, "]");
                 break;
             }
             case OBJ_CLASS:
-                printf("<class %s>", ((ObjClass*)obj)->name ? ((ObjClass*)obj)->name->chars : "Anon");
+                fprintf(fp, "<class %s>", ((ObjClass*)obj)->name ? ((ObjClass*)obj)->name->chars : "Anon");
                 break;
             case OBJ_INSTANCE: {
                 ObjInstance* inst = (ObjInstance*)obj;
                 ObjClass* klass = (ObjClass*)inst->klass;
-                printf("<instance %s>", (klass && klass->name) ? klass->name->chars : "Anon");
+                fprintf(fp, "<instance %s>", (klass && klass->name) ? klass->name->chars : "Anon");
                 break;
             }
             case OBJ_FUNCTION:
-                printf("<fn>");
+                fprintf(fp, "<fn>");
                 break;
             case OBJ_CLOSURE:
-                printf("<closure>");
+                fprintf(fp, "<closure>");
                 break;
             default:
-                printf("<obj>");
+                fprintf(fp, "<obj>");
                 break;
         }
     }
@@ -85,7 +90,7 @@ static bool native_println(VM* vm, uint8_t arg_count)
         return false;
     }
 
-    print_value(target);
+    print_value(target, stdout);
     printf("\n");
 
     for (int i = 0; i <= arg_count; i++) {
@@ -99,7 +104,8 @@ static bool native_println(VM* vm, uint8_t arg_count)
 static bool native_print(VM* vm, uint8_t arg_count) 
 {
     Value target = peek(vm, 0);
-    print_value(target);
+    print_value(target, stdout);
+    fflush(stdout);
 
     for (int i = 0; i <= arg_count; i++) {
         pop(vm);
@@ -121,7 +127,6 @@ static bool native_input(VM* vm, uint8_t arg_count)
 
     char input[1024];
     if (fgets(input, sizeof(input), stdin) == NULL) {
-        // ★ new_string ではなく gc_new_string を使用
         ObjString* empty = gc_new_string(&vm->heap, "", 0);
         push(vm, make_obj((Obj*)empty));
         return true;

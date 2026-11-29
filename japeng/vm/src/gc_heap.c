@@ -7,6 +7,7 @@ void gc_heap_init(GCHeap* heap, size_t slot_capacity) {
     heap->capacity = slot_capacity;
     heap->allocated_count = 0;
     heap->remembered_count = 0;
+    heap->temp_root_count = 0;
 
     heap->slots = (Slot*)malloc(sizeof(Slot) * slot_capacity);
     heap->free_stack = (uint32_t*)malloc(sizeof(uint32_t) * slot_capacity);
@@ -156,9 +157,25 @@ ObjClosure* gc_new_closure(GCHeap* heap, void* function, uint32_t capture_count)
     return closure;
 }
 
-ObjDecimal* gc_new_decimal(GCHeap* heap, BigInteger* mantissa, int32_t scale) {
-    Slot* slot = gc_alloc_slot(heap, OBJ_DECIMAL);
+ObjBigInt* gc_new_bigint(GCHeap* heap, uint32_t init_capacity) {
+    if (init_capacity == 0) init_capacity = 1;
+    Slot* slot = gc_alloc_slot(heap, OBJ_BIGINTEGER);
     if (!slot) return NULL;
+
+    ObjBigInt* bi = &slot->bigint;
+    bi->length = 0;
+    bi->capacity = init_capacity;
+    bi->sign = true;
+    bi->digits = (uint32_t*)slab_alloc(&heap->slab, sizeof(uint32_t) * init_capacity);
+    return bi;
+}
+
+ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
+    gc_push_temp_root(heap, mantissa);
+    Slot* slot = gc_alloc_slot(heap, OBJ_DECIMAL);
+    gc_pop_temp_root(heap);
+    if (!slot) return NULL;
+
     ObjDecimal* dec = &slot->decimal;
     dec->mantissa = mantissa;
     dec->scale = (scale < 0) ? 0 : scale;

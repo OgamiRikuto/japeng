@@ -4,6 +4,8 @@
 #include "compiler.h"
 #include "bcd_writer.h"
 #include "module_loader.h"
+#include "bigint.h"
+#include "decimal.h"
 #include "common.h"
 
 #define DEBUG_CHUNK_WRITE 0

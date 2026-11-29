@@ -3,6 +3,7 @@
 #include "common.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static bool native_list_init(VM* vm, uint8_t arg_count)
 {

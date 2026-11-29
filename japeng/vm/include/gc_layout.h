@@ -6,10 +6,8 @@
 #include <stddef.h>
 #include <assert.h>
 #include "literal.h"
-#include "bigint.h"
 #include "symbol.h"
 #include "object.h"
-#include "decimal.h"
 
 // ---------------------------------------------------------
 // GCヘッダ用フラグ (ObjHeader.flags)
@@ -79,25 +77,24 @@ typedef struct {
     Value*    captures;      // 8B (外部バッファポインタ)
 } ObjClosure;
 
-// // ⑤ Decimal: 10進小数 (32B)
-// typedef struct {
-//     ObjHeader   header;    // 8B
-//     BigInteger* mantissa;  // 8B (仮数部)
-//     int32_t     scale;     // 4B (小数点位置 >= 0)
-//     uint32_t    padding;   // 4B
-//     uint64_t    unused;    // 8B
-// } ObjDecimal;
-
-// ⑥ 多倍長整数 (32B)
+// 5 多倍長整数 (32B)
 typedef struct {
     ObjHeader header;     // 8B
-    bool      sign;       // 1B
-    uint8_t   length;     // 1B
-    uint16_t  capacity;   // 2B
-    uint32_t  unused;     // 4B
-    uint32_t* digits;     // 8B
-    uint64_t  unused2;    // 8B
+    uint32_t  length;     // 4B (使用ワード数)
+    uint32_t  capacity;   // 4B (確保ワード数)
+    uint32_t* digits;     // 8B (外部Slabバッファ)
+    bool      sign;       // 1B (true: 正, false: 負)
+    uint8_t   unused[7];  // 7B
 } ObjBigInt;
+
+// 6 Decimal: 10進小数 (32B)
+typedef struct {
+    ObjHeader  header;    // 8B
+    ObjBigInt* mantissa;  // 8B (GCヒープ内の ObjBigInt を指す)
+    int32_t    scale;     // 4B (小数点位置 >= 0)
+    uint32_t   padding;   // 4B
+    uint64_t   unused;    // 8B
+} ObjDecimal;
 
 // 32バイト固定長スロット共用体
 typedef union Slot {

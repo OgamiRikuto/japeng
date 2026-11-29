@@ -1,7 +1,10 @@
 #include "common.h"
+#include "vm_bigint.h"
+#include "vm_decimal.h"
 #include "vm.h"
 #include "builtins.h"
 
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -32,7 +35,7 @@ static bool native_int_pow(VM* vm, uint8_t arg_count)
         }
         exp = (uint64_t)iexp;
     } else {
-        BigInteger* b_exp = (BigInteger*)as_obj(exp_val);
+        ObjBigInt* b_exp = (ObjBigInt*)as_obj(exp_val);
         if (!b_exp->sign) {
             push(vm, make_int(0));
             return true;
@@ -41,26 +44,22 @@ static bool native_int_pow(VM* vm, uint8_t arg_count)
             error_runtime(ERR_FLOAT_OVERFLOW, "Exponent too large");
             return false;
         }
-        exp = b_exp->nums[0];
+        exp = b_exp->digits[0];
         if (b_exp->length == 2) {
-            exp |= ((uint64_t)b_exp->nums[1] << 32);
+            exp |= ((uint64_t)b_exp->digits[1] << 32);
         }
     }
 
-    // 2. 底の BigInteger 化 (SmallInt なら一時オブジェクト化)
-    BigInteger* base_bi = is_int(rec_val) 
-                          ? bi_from_i64(as_int(rec_val)) 
-                          : (BigInteger*)as_obj(rec_val);
+    ObjBigInt* base_bi = is_int(rec_val) 
+                         ? vm_bi_from_i64(&vm->heap, as_int(rec_val)) 
+                         : (ObjBigInt*)as_obj(rec_val);
+    if (is_int(rec_val)) gc_push_temp_root(&vm->heap, base_bi);
 
-    // 3. べき乗計算
-    BigInteger* res_bi = bi_pow(base_bi, exp);
+    ObjBigInt* res_bi = vm_bi_pow(&vm->heap, base_bi, exp);
 
-    if (is_int(rec_val)) {
-        free_bi(base_bi);
-    }
+    if (is_int(rec_val)) gc_pop_temp_root(&vm->heap);
 
-    // 4. 32bit に収まれば SmallInteger に自動降格してプッシュ
-    push(vm, bi_to_value_and_demote(res_bi));
+    push(vm, vm_bi_to_value_and_demote(&vm->heap, res_bi));
     return true;
 }
 
@@ -82,15 +81,18 @@ static bool native_int_gcd(VM* vm, uint8_t arg_count)
         return false;
     }
 
-    BigInteger* ba = is_int(a_val) ? bi_from_i64(as_int(a_val)) : (BigInteger*)as_obj(a_val);
-    BigInteger* bb = is_int(b_val) ? bi_from_i64(as_int(b_val)) : (BigInteger*)as_obj(b_val);
+    ObjBigInt* ba = is_int(a_val) ? vm_bi_from_i64(&vm->heap, as_int(a_val)) : (ObjBigInt*)as_obj(a_val);
+    if (is_int(a_val)) gc_push_temp_root(&vm->heap, ba);
 
-    BigInteger* res = bi_gcd(ba, bb);
+    ObjBigInt* bb = is_int(b_val) ? vm_bi_from_i64(&vm->heap, as_int(b_val)) : (ObjBigInt*)as_obj(b_val);
+    if (is_int(b_val)) gc_push_temp_root(&vm->heap, bb);
 
-    if (is_int(a_val)) free_bi(ba);
-    if (is_int(b_val)) free_bi(bb);
+    ObjBigInt* res = vm_bi_gcd(&vm->heap, ba, bb);
 
-    push(vm, bi_to_value_and_demote(res));
+    if (is_int(b_val)) gc_pop_temp_root(&vm->heap);
+    if (is_int(a_val)) gc_pop_temp_root(&vm->heap);
+
+    push(vm, vm_bi_to_value_and_demote(&vm->heap, res));
     return true;
 }
 
@@ -104,9 +106,9 @@ static bool native_int_toString(VM* vm, uint8_t arg_count)
         push(vm, make_obj((Obj*)str));
         return true;
     } else {
-        BigInteger* bi = (BigInteger*)as_obj(receiver);
+        ObjBigInt* bi = (ObjBigInt*)as_obj(receiver);
         size_t len = 0;
-        char* s = bi_to_string(bi, &len);
+        char* s = vm_bi_to_string(bi, &len);
         ObjString* str = gc_new_string(&vm->heap, s, (int)len);
         free(s);
         push(vm, make_obj((Obj*)str));
@@ -129,7 +131,7 @@ static bool native_decimal_toString(VM* vm, uint8_t arg_count)
     Value receiver = pop(vm);
     ObjDecimal* dec = (ObjDecimal*)as_obj(receiver);
     size_t len = 0;
-    char* s = dec_toString(dec, &len);
+    char* s = vm_dec_to_string(dec, &len);
     ObjString* str = gc_new_string(&vm->heap, s, (int)len);
     free(s);
     push(vm, make_obj((Obj*)str));

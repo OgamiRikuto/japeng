@@ -1,8 +1,10 @@
 #include "vm.h"
 #include "builtins.h"
 #include "common.h"
+#include "vm_bigint.h"
 #include "gc_layout.h"
 #include "gc_heap.h"
+
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -221,11 +223,8 @@ static bool native_string_toInteger(VM* vm, uint8_t arg_count) {
         }
     }
 
-    // BigIntegerに変換
-    BigInteger* bi = new_bi_from_string(str + start, end - start);
-
-    // SmallIntegerに収まる場合は自動降格
-    push(vm, bi_to_value_and_demote(bi));
+    ObjBigInt* bi = vm_new_bi_from_string(&vm->heap, str + start, end - start);
+    push(vm, vm_bi_to_value_and_demote(&vm->heap, bi));
 
     return true;
 }
