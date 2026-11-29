@@ -1,5 +1,8 @@
 #include "gc.h"
+#include "gc_debug.h"
 #include "vm.h"
+#include "chunk.h"
+#include "table.h"
 
 static void mark_object(GCHeap* heap, void* ptr, bool is_minor) {
     if (ptr == NULL) return;
@@ -61,10 +64,17 @@ static void mark_object(GCHeap* heap, void* ptr, bool is_minor) {
 }
 
 static void mark_roots(VM* vm, bool is_minor) {
-    for (Value* slot = vm->stack; slot < vm->stack_top; slot++) {
-        if (is_obj(*slot)) {
-            mark_object(&vm->heap, as_obj(*slot), is_minor);
+    size_t stack_len = (size_t)(vm->stack_top - vm->stack);
+    if (stack_len == 0) {
+        gc_debug_progress("marking...", 1, 1);
+    } else {
+        for (size_t i = 0; i < stack_len; i++) {
+            gc_debug_progress("marking...", i, stack_len);
+            if (is_obj(vm->stack[i])) {
+                mark_object(&vm->heap, as_obj(vm->stack[i]), is_minor);
+            }
         }
+        gc_debug_progress("marking...", stack_len, stack_len);
     }
 
     for (int i = 0; i < vm->frame_count; i++) {
@@ -75,6 +85,45 @@ static void mark_roots(VM* vm, bool is_minor) {
 
     for (int i = 0; i < vm->heap.temp_root_count; i++) {
         mark_object(&vm->heap, vm->heap.temp_roots[i], is_minor);
+    }
+
+    // 1. コールフレームが保持するチャンクの定数プールを保護
+    for (int i = 0; i < vm->frame_count; i++) {
+        Chunk* chunk = vm->frames[i].chunk;
+        if (chunk != NULL && chunk->constants != NULL) {
+            for (int c = 0; c < chunk->constant_count; c++) {
+                if (is_obj(chunk->constants[c])) {
+                    mark_object(&vm->heap, as_obj(chunk->constants[c]), is_minor);
+                }
+            }
+        }
+    }
+
+    // 2. globals（全クラスの default_values と static_fields）を保護
+    if (vm->globals != NULL && vm->globals->entries != NULL) {
+        for (int i = 0; i < vm->globals->capacity; i++) {
+            HashEntry* entry = &vm->globals->entries[i];
+            if (entry->status != OCCUPIED || !is_obj(entry->value)) continue;
+
+            Obj* obj = as_obj(entry->value);
+            if (obj == NULL) continue;
+
+            if (obj->type == OBJ_CLASS) {
+                ObjClass* klass = (ObjClass*)obj;
+                for (uint32_t f = 0; f < klass->field_count; f++) {
+                    if (is_obj(klass->default_values[f])) {
+                        mark_object(&vm->heap, as_obj(klass->default_values[f]), is_minor);
+                    }
+                }
+                for (uint16_t sf = 0; sf < klass->static_field_count; sf++) {
+                    if (is_obj(klass->static_fields[sf])) {
+                        mark_object(&vm->heap, as_obj(klass->static_fields[sf]), is_minor);
+                    }
+                }
+            } else {
+                mark_object(&vm->heap, obj, is_minor);
+            }
+        }
     }
 
     if (is_minor) {
@@ -176,6 +225,9 @@ static void sweep(GCHeap* heap, bool is_minor) {
             heap->allocated_count--;
             heap->free_stack[heap->free_top++] = (uint32_t)i;
         }
+        if (i % 1024 == 0 || i == heap->capacity - 1) {
+            gc_debug_progress("sweeping...", i + 1, heap->capacity);
+        }
     }
 
     int new_rem_count = 0;
@@ -186,16 +238,20 @@ static void sweep(GCHeap* heap, bool is_minor) {
         } else {
             old_obj->flags &= ~GC_FLAG_REMEMBERED;
         }
+
     }
     heap->remembered_count = new_rem_count;
 }
 
 void gc_collect_minor(VM* vm) {
+    gc_debug_announce_start("MINOR");
     mark_roots(vm, true);
     sweep(&vm->heap, true);
+    gc_debug_announce_end(&vm->heap);
 }
 
 void gc_collect_full(VM* vm) {
+    gc_debug_announce_start("FULL");
     for (int i = 0; i < vm->heap.remembered_count; i++) {
         vm->heap.remembered_set[i]->flags &= ~GC_FLAG_REMEMBERED;
     }
@@ -203,4 +259,5 @@ void gc_collect_full(VM* vm) {
 
     mark_roots(vm, false);
     sweep(&vm->heap, false);
+    gc_debug_announce_end(&vm->heap);
 }

@@ -1,4 +1,6 @@
+#include "gc.h"
 #include "gc_heap.h"
+#include "gc_debug.h"
 #include "vm_class.h"
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +30,9 @@ void gc_heap_destroy(GCHeap* heap) {
 }
 
 Slot* gc_alloc_slot(GCHeap* heap, ObjType type) {
+    if (heap->free_top <= 0 && heap->owner_vm != NULL) {
+        gc_collect_full((VM*)heap->owner_vm);
+    }
     if (heap->free_top <= 0) return NULL;
 
     uint32_t slot_idx = heap->free_stack[--heap->free_top];
@@ -90,7 +95,7 @@ ObjInstance* gc_new_instance(GCHeap* heap, ObjClass* klass) {
     } else {
         inst->fields = NULL;
     }
-    return inst;
+    GC_RETURN_NEW(heap, inst, "new Instance");
 }
 
 ObjString* gc_new_string(GCHeap* heap, const char* chars, size_t length) {
@@ -111,7 +116,7 @@ ObjString* gc_new_string(GCHeap* heap, const char* chars, size_t length) {
         memcpy(str->as.heap.ptr, chars, length);
         str->as.heap.ptr[length] = '\0';
     }
-    return str;
+    GC_RETURN_NEW(heap, str, "new String");
 }
 
 ObjList* gc_new_list(GCHeap* heap, uint32_t initial_capacity) {
@@ -121,7 +126,7 @@ ObjList* gc_new_list(GCHeap* heap, uint32_t initial_capacity) {
     list->size = 0;
     list->capacity = (initial_capacity < 8) ? 8 : initial_capacity;
     list->elements = (Value*)slab_alloc(&heap->slab, sizeof(Value) * list->capacity);
-    return list;
+    GC_RETURN_NEW(heap, list, "new List");
 }
 
 // Slab 対応のリスト拡張処理
@@ -154,7 +159,7 @@ ObjClosure* gc_new_closure(GCHeap* heap, void* function, uint32_t capture_count)
     } else {
         closure->captures = NULL;
     }
-    return closure;
+    GC_RETURN_NEW(heap, closure, "new Closure");
 }
 
 ObjBigInt* gc_new_bigint(GCHeap* heap, uint32_t init_capacity) {
@@ -167,7 +172,7 @@ ObjBigInt* gc_new_bigint(GCHeap* heap, uint32_t init_capacity) {
     bi->capacity = init_capacity;
     bi->sign = true;
     bi->digits = (uint32_t*)slab_alloc(&heap->slab, sizeof(uint32_t) * init_capacity);
-    return bi;
+    GC_RETURN_NEW(heap, bi, "new BigInt");
 }
 
 ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
@@ -179,5 +184,5 @@ ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
     ObjDecimal* dec = &slot->decimal;
     dec->mantissa = mantissa;
     dec->scale = (scale < 0) ? 0 : scale;
-    return dec;
+    GC_RETURN_NEW(heap, dec, "new Decimal");
 }

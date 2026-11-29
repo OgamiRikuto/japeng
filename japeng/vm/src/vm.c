@@ -98,6 +98,7 @@ void init_vm(VM* vm)
     reset_stack(vm);
     vm->frame_count = 0;
     gc_heap_init(&vm->heap, 100000);
+    vm->heap.owner_vm = vm;
     vm->globals = new_table(8);
     init_builtin_classes(vm);
 }

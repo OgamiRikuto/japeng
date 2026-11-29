@@ -23,6 +23,7 @@ typedef struct {
 
     ObjHeader*     temp_roots[TEMP_ROOTS_MAX];
     int            temp_root_count;
+    void*          owner_vm;
 } GCHeap;
 
 void         gc_heap_init(GCHeap* heap, size_t slot_capacity);
