@@ -83,7 +83,10 @@ static ObjDecimal* finalize_normalized_decimal(GCHeap* heap, TempBigInt* m, int3
     ObjBigInt* mantissa = tbi_to_obj(heap, m);
     tbi_free(m);
     if (!mantissa) return NULL;
-    return gc_new_decimal(heap, mantissa, scale);
+    gc_push_temp_root(heap, mantissa);
+    ObjDecimal* dec = gc_new_decimal(heap, mantissa, scale);
+    gc_pop_temp_root(heap);
+    return dec;
 }
 
 // =============================================================================
@@ -99,7 +102,10 @@ ObjDecimal* vm_new_decimal_from_i64(GCHeap* heap, int64_t val) {
     ObjBigInt* mantissa = tbi_to_obj(heap, &m);
     tbi_free(&m);
     if (!mantissa) return NULL;
-    return gc_new_decimal(heap, mantissa, 0);
+    gc_push_temp_root(heap, mantissa);
+    ObjDecimal* dec = gc_new_decimal(heap, mantissa, 0);
+    gc_pop_temp_root(heap);
+    return dec;
 }
 
 ObjDecimal* vm_new_decimal_from_string(GCHeap* heap, const char* str, size_t len) {
@@ -126,8 +132,10 @@ ObjDecimal* vm_new_decimal_from_string(GCHeap* heap, const char* str, size_t len
     ObjBigInt* mantissa = tbi_to_obj(heap, &m);
     tbi_free(&m);
     if (!mantissa) return NULL;
-
-    return gc_new_decimal(heap, mantissa, scale);
+    gc_push_temp_root(heap, mantissa);
+    ObjDecimal* dec = gc_new_decimal(heap, mantissa, scale);
+    gc_pop_temp_root(heap);
+    return dec;
 }
 
 ObjDecimal* vm_new_decimal_from_fraction(GCHeap* heap, const ObjBigInt* num, const ObjBigInt* den, int32_t precision) {
@@ -145,8 +153,10 @@ ObjDecimal* vm_new_decimal_from_fraction(GCHeap* heap, const ObjBigInt* num, con
     ObjBigInt* mantissa = tbi_to_obj(heap, &q);
     tbi_free(&q);
     if (!mantissa) return NULL;
-
-    return gc_new_decimal(heap, mantissa, precision);
+    gc_push_temp_root(heap, mantissa);
+    ObjDecimal* dec = gc_new_decimal(heap, mantissa, precision);
+    gc_pop_temp_root(heap);
+    return dec;
 }
 
 // =============================================================================
@@ -283,4 +293,13 @@ char* vm_dec_to_string(const ObjDecimal* dec, size_t* out_len) {
 
     if (out_len) *out_len = out_idx;
     return buf;
+}
+
+ObjDecimal* new_static_decimal(const char* chars, size_t length, int32_t scale) {
+    ObjDecimal* dec = (ObjDecimal*)calloc(1, sizeof(ObjDecimal));
+    dec->header.type = OBJ_DECIMAL;
+    dec->header.flags = 0;
+    dec->mantissa = new_static_bigint(chars, length);
+    dec->scale = (scale < 0) ? 0 : scale;
+    return dec;
 }

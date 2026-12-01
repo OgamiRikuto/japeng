@@ -13,6 +13,7 @@ static bool native_list_init(VM* vm, uint8_t arg_count)
     for (int i = 0; i < arg_count; i++) {
         gc_list_grow(&vm->heap, list);
         list->elements[list->size++] = args_start[i];
+        gc_write_barrier(&vm->heap, list, args_start[i]);
     }
 
     vm->stack_top = args_start;
@@ -130,6 +131,7 @@ static bool native_list_map(VM* vm, uint8_t arg_count)
 
     ObjList* src_list = (ObjList*)as_obj(receiver);
     ObjList* dest_list = gc_new_list(&vm->heap, src_list->size);
+    gc_push_temp_root(&vm->heap, dest_list);
 
     for (uint32_t i = 0; i < src_list->size; i++) {
         Value elem = src_list->elements[i];
@@ -137,13 +139,19 @@ static bool native_list_map(VM* vm, uint8_t arg_count)
 
         Value args[1] = { elem };
         if (!vm_call_function(vm, fn_val, 1, args, &mapped_val)) {
+            gc_pop_temp_root(&vm->heap);
             return false;
         }
 
+        gc_push_temp_root(&vm->heap, is_obj(mapped_val) ? as_obj(mapped_val) : NULL);
         gc_list_grow(&vm->heap, dest_list);
+        if (is_obj(mapped_val)) gc_pop_temp_root(&vm->heap);
+
         dest_list->elements[dest_list->size++] = mapped_val;
+        gc_write_barrier(&vm->heap, dest_list, mapped_val);
     }
 
+    gc_pop_temp_root(&vm->heap);
     push(vm, make_obj((Obj*)dest_list));
     return true;
 }

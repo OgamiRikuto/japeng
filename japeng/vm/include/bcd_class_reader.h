@@ -8,4 +8,6 @@
 ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path);
 
 ObjClass* vm_resolve_class(VM* vm, Symbol* class_name);
+void vm_free_static_value(Value val);
+void vm_free_static_chunk(Chunk* chunk);
 #endif

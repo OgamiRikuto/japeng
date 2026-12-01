@@ -14,19 +14,6 @@ void set_static_int(ObjClass* klass, const char* name, int32_t val)
     }
 }
 
-void vm_define_static_native(ObjClass* klass, const char* name, NativeFn func) 
-{
-    if (klass == NULL || name == NULL) return;
-    Symbol* sym = intern_cstr(name);
-
-    for (uint16_t i = 0; i < klass->static_method_count; i++) {
-        if (klass->static_method_names[i] == sym) {
-            klass->static_methods[i] = make_obj((Obj*)new_native(func, sym));
-            return;
-        }
-    }
-}
-
 // クラス名を見て、ネイティブバインドが必要なら関数を差し込む
 void bind_native_class_if_needed(ObjClass* klass) 
 {

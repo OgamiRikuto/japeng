@@ -54,17 +54,16 @@ void* slab_alloc(SlabAllocator* slab, size_t size) {
 }
 
 void slab_free(SlabAllocator* slab, void* ptr, size_t size) {
+    (void)size;
     if (ptr == NULL) return;
 
-    SlabPool* target = NULL;
-    if (size <= 64)       target = &slab->pool_64;
-    else if (size <= 128) target = &slab->pool_128;
-    else if (size <= 256) target = &slab->pool_256;
-
-    if (target != NULL && is_in_pool(target, ptr)) {
-        uint32_t idx = (uint32_t)(((uint8_t*)ptr - target->pool) / target->block_size);
-        target->free_stack[target->free_top++] = idx;
-        return;
+    SlabPool* pools[3] = { &slab->pool_64, &slab->pool_128, &slab->pool_256 };
+    for (int i = 0; i < 3; i++) {
+        if (is_in_pool(pools[i], ptr)) {
+            uint32_t idx = (uint32_t)(((uint8_t*)ptr - pools[i]->pool) / pools[i]->block_size);
+            pools[i]->free_stack[pools[i]->free_top++] = idx;
+            return;
+        }
     }
 
     free(ptr);

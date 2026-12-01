@@ -277,6 +277,9 @@ void compile(Compiler* c, ASTNode* node)
             if (node->stmt.right) compile_statement_node(c, node->stmt.right);
             break;
 
+        case AST_UNARY:
+            compile_expression(c, node);
+            break;
         default: 
             error_compile(node, ERR_UNHANDLED_AST_KIND, node->kind);
             break;

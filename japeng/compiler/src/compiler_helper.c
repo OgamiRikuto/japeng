@@ -313,7 +313,8 @@ bool is_builtin(Symbol* name)
             name == sym_Void ||
             name == sym_Fraction ||
             name == sym_Close ||
-            name == sym_Iterable
+            name == sym_Iterable ||
+            name == sym_GC 
             ;
 }
 

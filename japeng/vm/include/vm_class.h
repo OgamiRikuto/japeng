@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "gc_layout.h"
 #include "literal.h"
 #include "symbol.h"
 #include "object.h"
@@ -59,7 +60,10 @@ ObjClass* vm_new_class(Symbol* name, ObjClass* superclass);
 // フィールド・ネイティブメソッド登録 API
 uint32_t  vm_define_field(ObjClass* klass, const char* name, Value default_value);
 void      vm_define_native(ObjClass* klass, const char* name, NativeFn func);
+void      vm_define_static_native(ObjClass* klass, const char* name, NativeFn func);
 
 void      vm_free_class(ObjClass* klass);
-
+ObjString* new_static_string(const char* chars, size_t length);
+void      vm_free_static_value(Value val);
+void      vm_free_static_chunk(Chunk* chunk);
 #endif // VM_CLASS_H

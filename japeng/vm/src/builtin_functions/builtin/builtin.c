@@ -58,4 +58,5 @@ void init_builtin_classes(VM* vm)
     setup_boolean(vm);
     setup_list(vm);
     setup_string(vm);
+    setup_gc(vm);
 }

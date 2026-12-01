@@ -1,0 +1,62 @@
+// 1. 長寿オブジェクト（複数回のGCを生き延びて Old 世代へ昇格させる）
+d_surv: Decimal = 3.1415926535;
+survivor: Box = Box("SURVIVOR_ROOT", 12345678901234567890, d_surv);
+keep_list: List<String> = "first_long_string_over_15_bytes";
+
+// 2. 一時的に保持し、途中で参照を切って回収させるオブジェクト
+d_temp: Decimal = 99.99;
+temp_box: Box = Box("TEMP_WILL_DIE", 99999999999999999999, d_temp);
+
+// 3. 短命オブジェクトを大量生成して GC と再利用を誘発
+d_base: Decimal = 123.456789;
+d_step: Decimal = 0.000001;
+i: Integer = 0;
+repeat (i < 40) [
+    // SSO文字列(15B以下) と 外部Slab文字列(16B以上)
+    s_short: String = "sso";
+    s_long: String = "this_is_a_heap_allocated_string_for_gc_test";
+
+    // BigInteger & Decimal（演算で毎ループ新しいスロットを生成）
+    b: Integer = 10000000000000000000 + i;
+    d: Decimal = d_base + d_step;
+
+    // 一時リスト & クロージャ
+    tmp_list: List<Integer> = 1, 2, 3, 4;
+    fn: Function = [
+        arg x: Integer;
+        ret Integer;
+        return x + i;
+    ];
+    dummy: Integer = fn(10);
+
+    // 途中で temp_box の参照を切る
+    if (i == 15) [
+        temp_box = null;
+    ];
+
+    i += 1;
+];
+
+// 4. Old -> Young 参照（ライトバリアの検証）
+d_young: Decimal = 0.001;
+young_child: Box = Box("YOUNG_CHILD_ALIVE", 77777777777777777777, d_young);
+survivor.set_child(young_child);
+young_child = null; // ローカル変数を消し、Old親のフィールドからのみ参照される状態にする
+
+// もう一度ゴミを作って GC を回し、young_child が誤回収されないか確認
+d_trash: Decimal = 2.5;
+j: Integer = 0;
+repeat (j < 20) [
+    trash: Box = Box("TRASH_AFTER_BARRIER", 11111111111111111111, d_trash);
+    j += 1;
+];
+
+// 5. 生存確認（回収されて壊れていればここで文字化け・Segfaultする）
+survivor.label.println;
+survivor.big.println;
+survivor.dec.println;
+survivor.child.label.println;
+survivor.child.big.println;
+keep_list[0].println;
+
+return 0;

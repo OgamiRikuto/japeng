@@ -1,0 +1,12 @@
+class GC based Object:
+    static collect:      Function = [];
+    static collectMinor: Function = [];
+    static collectFull:  Function = [];
+    static enable:       Function = [];
+    static disable:      Function = [];
+    static isEnabled:    Function = [ ret Boolean; ];
+    static snapshot:     Function = [ arg title: String = "Manual"; ];
+    static stats:        Function = [];
+    static usedBytes:    Function = [ ret Integer; ];
+    static usedSlots:    Function = [ ret Integer; ];
+    static capacity:     Function = [ ret Integer; ];

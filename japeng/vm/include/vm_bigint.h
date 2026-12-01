@@ -67,4 +67,6 @@ bool       vm_bi_is_zero(const ObjBigInt* bi);
 ObjBigInt* vm_bi_copy(GCHeap* heap, const ObjBigInt* bi);
 ObjBigInt* vm_bi_abs_copy(GCHeap* heap, const ObjBigInt* bi);
 
+ObjBigInt* new_static_bigint(const char* chars, size_t length);
+
 #endif // VM_BIGINT_H

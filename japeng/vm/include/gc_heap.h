@@ -5,30 +5,42 @@
 #include "gc_slab.h"
 #include "vm_class.h"
 
-#define REMEMBERED_SET_MAX 1024
 #define TEMP_ROOTS_MAX 16
 
 typedef struct {
-    Slot*          slots;            // 32B × capacity の一撃ドカン
+    Slot**         chunks;           // 32Bスロット配列のチャンク一覧
+    size_t         chunk_count;      // 現在のチャンク数
+    size_t         chunk_capacity;   // chunks配列自体の確保枠数
+    size_t         chunk_size;       // 1チャンクあたりのスロット数
+
     uint32_t*      free_stack;       // 空きスロットLIFOスタック
     int            free_top;
-    size_t         capacity;
+    uint32_t*      young_slots;      // Young世代(0〜2歳)のスロット番号配列
+    size_t         young_count;
+    size_t         capacity;         // 全チャンク合計の総スロット数
     size_t         allocated_count;
 
     SlabAllocator  slab;             // 外部バッファ用 Slab
 
-    // 世代別GC用 Remembered Set
-    ObjHeader*     remembered_set[REMEMBERED_SET_MAX];
+    ObjHeader**    remembered_set;
     int            remembered_count;
+    int            remembered_capacity;
 
     ObjHeader*     temp_roots[TEMP_ROOTS_MAX];
     int            temp_root_count;
     void*          owner_vm;
+
+    size_t         next_gc;          // 次のGC発火ライン (スロット数)
+    bool           gc_enabled;       // true: 自動GC有効 / false: 停止中
+    bool           in_gc;            // GC実行中の再入防止ガード
+    bool           force_full_gc;    // Remembered Set溢れ時の次回Full GC強制フラグ
 } GCHeap;
 
 void         gc_heap_init(GCHeap* heap, size_t slot_capacity);
 void         gc_heap_destroy(GCHeap* heap);
+bool         gc_heap_expand(GCHeap* heap);
 Slot*        gc_alloc_slot(GCHeap* heap, ObjType type);
+void         gc_remember_add(GCHeap* heap, ObjHeader* parent);
 void         gc_write_barrier(GCHeap* heap, void* parent_ptr, Value child_val);
 
 // 各オブジェクトのファクトリ
@@ -40,9 +52,19 @@ ObjClosure*  gc_new_closure(GCHeap* heap, void* function, uint32_t capture_count
 ObjBigInt*  gc_new_bigint(GCHeap* heap, uint32_t init_capacity);
 ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale);
 
+static inline Slot* gc_get_slot(const GCHeap* heap, uint32_t slot_idx) {
+    return &heap->chunks[slot_idx / heap->chunk_size][slot_idx % heap->chunk_size];
+}
+
 static inline bool is_in_dynamic_heap(const GCHeap* heap, const void* ptr) {
     const Slot* target = (const Slot*)ptr;
-    return (target >= heap->slots && target < (heap->slots + heap->capacity));
+    for (size_t c = 0; c < heap->chunk_count; c++) {
+        const Slot* base = heap->chunks[c];
+        if (target >= base && target < base + heap->chunk_size) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static inline void gc_push_temp_root(GCHeap* heap, void* ptr) {
@@ -54,6 +76,14 @@ static inline void gc_pop_temp_root(GCHeap* heap) {
     if (heap->temp_root_count > 0) {
         heap->temp_root_count--;
     }
+}
+
+static inline void gc_set_enabled(GCHeap* heap, bool enabled) {
+    heap->gc_enabled = enabled;
+}
+
+static inline bool gc_is_enabled(const GCHeap* heap) {
+    return heap->gc_enabled;
 }
 
 #endif // GC_HEAP_H

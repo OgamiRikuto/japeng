@@ -87,6 +87,7 @@ static bool native_string_split(VM* vm, uint8_t arg_count)
     ObjString* string = (ObjString*)as_obj(receiver);
     const char* str_chars = string_chars(string);
     ObjList* list = gc_new_list(&vm->heap, 8);
+    gc_push_temp_root(&vm->heap, list);
 
     // 引数なし: 空白・タブ文字で分割
     if (delim == NULL) {
@@ -106,6 +107,7 @@ static bool native_string_split(VM* vm, uint8_t arg_count)
             list_append(vm, list, make_obj((Obj*)part));
         }
         push(vm, make_obj((Obj*)list));
+        gc_pop_temp_root(&vm->heap);
         return true;
     }
 

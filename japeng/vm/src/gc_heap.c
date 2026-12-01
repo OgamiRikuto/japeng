@@ -5,45 +5,176 @@
 #include <stdlib.h>
 #include <string.h>
 
-void gc_heap_init(GCHeap* heap, size_t slot_capacity) {
-    heap->capacity = slot_capacity;
-    heap->allocated_count = 0;
-    heap->remembered_count = 0;
-    heap->temp_root_count = 0;
-
-    heap->slots = (Slot*)malloc(sizeof(Slot) * slot_capacity);
-    heap->free_stack = (uint32_t*)malloc(sizeof(uint32_t) * slot_capacity);
-    heap->free_top = 0;
-
-    for (size_t i = 0; i < slot_capacity; i++) {
-        heap->slots[i].header.flags = 0;
-        heap->free_stack[heap->free_top++] = (uint32_t)i;
+bool gc_heap_expand(GCHeap* heap) {
+    if (heap->chunk_count >= heap->chunk_capacity) {
+        size_t new_cap = heap->chunk_capacity == 0 ? 8 : heap->chunk_capacity * 2;
+        Slot** new_chunks = (Slot**)realloc(heap->chunks, sizeof(Slot*) * new_cap);
+        if (!new_chunks) return false;
+        heap->chunks = new_chunks;
+        heap->chunk_capacity = new_cap;
     }
 
+    Slot* new_chunk = (Slot*)calloc(heap->chunk_size, sizeof(Slot));
+    if (!new_chunk) return false;
+
+    uint32_t start_idx = (uint32_t)(heap->chunk_count * heap->chunk_size);
+    size_t new_total_capacity = heap->capacity + heap->chunk_size;
+
+    uint32_t* new_free = (uint32_t*)realloc(heap->free_stack, sizeof(uint32_t) * new_total_capacity);
+    if (!new_free) {
+        free(new_chunk);
+        return false;
+    }
+    heap->free_stack = new_free;
+
+    uint32_t* new_young = (uint32_t*)realloc(heap->young_slots, sizeof(uint32_t) * new_total_capacity);
+    if (!new_young) {
+        free(new_chunk);
+        return false;
+    }
+    heap->young_slots = new_young;
+
+    heap->chunks[heap->chunk_count++] = new_chunk;
+    heap->capacity = new_total_capacity;
+
+    // for (uint32_t i = 0; i < (uint32_t)heap->chunk_size; i++) {
+    //     heap->free_stack[heap->free_top++] = start_idx + i;
+    // }
+    if (heap->free_top > 0) {
+        memmove(heap->free_stack + heap->chunk_size,
+                heap->free_stack,
+                sizeof(uint32_t) * (size_t)heap->free_top);
+    }
+    for (uint32_t i = 0; i < (uint32_t)heap->chunk_size; i++) {
+        heap->free_stack[i] = start_idx + (uint32_t)heap->chunk_size - 1 - i;
+    }
+    heap->free_top += (int)heap->chunk_size;
+
+    // 閾値を拡張後の 80% に再設定
+    heap->next_gc = (heap->capacity * 4) / 5;
+    if (heap->next_gc <= heap->allocated_count) {
+        heap->next_gc = heap->allocated_count + (heap->chunk_size / 2);
+    }
+
+    return true;
+}
+
+void gc_heap_init(GCHeap* heap, size_t slot_capacity) {
+    if (slot_capacity == 0) slot_capacity = 64;
+    memset(heap, 0, sizeof(GCHeap));
+
+    heap->chunk_size = slot_capacity;
+    heap->chunk_capacity = 8;
+    heap->chunks = (Slot**)malloc(sizeof(Slot*) * heap->chunk_capacity);
+    heap->free_stack = NULL;
+    heap->young_slots = NULL;
+    heap->free_top = 0;
+    heap->young_count = 0;
+    heap->capacity = 0;
+    heap->allocated_count = 0;
+
     slab_init(&heap->slab);
+
+    heap->remembered_set = NULL;
+    heap->remembered_count = 0;
+    heap->remembered_capacity = 0;
+    heap->temp_root_count = 0;
+    heap->owner_vm = NULL;
+    heap->gc_enabled = true;
+    heap->in_gc = false;
+    heap->force_full_gc = false;
+
+    // 最初の1チャンクを確保
+    gc_heap_expand(heap);
 }
 
 void gc_heap_destroy(GCHeap* heap) {
     slab_free_all(&heap->slab);
-    free(heap->slots);
+    for (size_t c = 0; c < heap->chunk_count; c++) {
+        free(heap->chunks[c]);
+    }
+    free(heap->chunks);
     free(heap->free_stack);
+    free(heap->young_slots);
+    free(heap->remembered_set);
 }
 
 Slot* gc_alloc_slot(GCHeap* heap, ObjType type) {
-    if (heap->free_top <= 0 && heap->owner_vm != NULL) {
-        gc_collect_full((VM*)heap->owner_vm);
+    if (heap->owner_vm != NULL && heap->gc_enabled && !heap->in_gc) {
+        VM* vm = (VM*)heap->owner_vm;
+
+        // 1. 完全枯渇 または Remembered Set 溢れ時
+        if (heap->free_top <= 0 || heap->force_full_gc) {
+            heap->in_gc = true;
+            if (heap->force_full_gc) {
+                gc_collect_full(vm);
+            } else {
+                gc_collect_minor(vm);
+                if ((size_t)heap->free_top < heap->capacity / 4) {
+                    gc_collect_full(vm);
+                }
+            }
+            heap->in_gc = false;
+
+            // Full GC 後も高密度（80%以上使用中）ならヒープを拡張
+            if (heap->free_top <= 0 || heap->allocated_count >= (heap->capacity * 4) / 5) {
+                gc_heap_expand(heap);
+            }
+        }
+        // 2. 動的閾値到達時の予防的発火
+        else if (heap->allocated_count >= heap->next_gc) {
+            heap->in_gc = true;
+            gc_collect_minor(vm);
+            if (heap->allocated_count >= (heap->capacity * 4) / 5) {
+                gc_collect_full(vm);
+            }
+            heap->in_gc = false;
+
+            // Full GC 後も 80% 以上が生き残っていたらヒープを拡張してスラッシング防止
+            if (heap->allocated_count >= (heap->capacity * 4) / 5) {
+                gc_heap_expand(heap);
+            }
+        }
     }
-    if (heap->free_top <= 0) return NULL;
+
+    // GC 停止中（gc_enabled == false）または緊急時に空きがゼロならチャンク増設で避難
+    if (heap->free_top <= 0) {
+        if (!gc_heap_expand(heap)) {
+            return NULL;
+        }
+    }
 
     uint32_t slot_idx = heap->free_stack[--heap->free_top];
-    Slot* slot = &heap->slots[slot_idx];
+    Slot* slot = gc_get_slot(heap, slot_idx);
+    memset(slot, 0, sizeof(Slot));
 
     slot->header.type = (uint8_t)type;
     slot->header.flags = GC_FLAG_ALLOCATED;
     slot->header.slot_idx = slot_idx;
     heap->allocated_count++;
+    heap->young_slots[heap->young_count++] = slot_idx;
 
     return slot;
+}
+
+void gc_remember_add(GCHeap* heap, ObjHeader* parent) {
+    if (parent == NULL || (parent->flags & GC_FLAG_REMEMBERED)) return;
+
+    if (heap->remembered_count >= heap->remembered_capacity) {
+        int new_cap = (heap->remembered_capacity == 0) ? 256 : heap->remembered_capacity * 2;
+        ObjHeader** new_set = (ObjHeader**)realloc(
+            heap->remembered_set, sizeof(ObjHeader*) * (size_t)new_cap
+        );
+        if (!new_set) {
+            heap->force_full_gc = true;
+            return;
+        }
+        heap->remembered_set = new_set;
+        heap->remembered_capacity = new_cap;
+    }
+
+    parent->flags |= GC_FLAG_REMEMBERED;
+    heap->remembered_set[heap->remembered_count++] = parent;
 }
 
 void gc_write_barrier(GCHeap* heap, void* parent_ptr, Value child_val) {
@@ -61,12 +192,7 @@ void gc_write_barrier(GCHeap* heap, void* parent_ptr, Value child_val) {
     uint8_t child_age  = (child->flags & GC_AGE_MASK) >> GC_AGE_SHIFT;
 
     if (parent_age >= GC_AGE_MAX && child_age < GC_AGE_MAX) {
-        if (!(parent->flags & GC_FLAG_REMEMBERED)) {
-            if (heap->remembered_count < REMEMBERED_SET_MAX) {
-                parent->flags |= GC_FLAG_REMEMBERED;
-                heap->remembered_set[heap->remembered_count++] = parent;
-            }
-        }
+        gc_remember_add(heap, parent);
     }
 }
 
@@ -95,7 +221,8 @@ ObjInstance* gc_new_instance(GCHeap* heap, ObjClass* klass) {
     } else {
         inst->fields = NULL;
     }
-    GC_RETURN_NEW(heap, inst, "new Instance");
+    gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)inst);
+    return inst;
 }
 
 ObjString* gc_new_string(GCHeap* heap, const char* chars, size_t length) {
@@ -116,7 +243,8 @@ ObjString* gc_new_string(GCHeap* heap, const char* chars, size_t length) {
         memcpy(str->as.heap.ptr, chars, length);
         str->as.heap.ptr[length] = '\0';
     }
-    GC_RETURN_NEW(heap, str, "new String");
+    gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)slot);
+    return str;
 }
 
 ObjList* gc_new_list(GCHeap* heap, uint32_t initial_capacity) {
@@ -126,7 +254,8 @@ ObjList* gc_new_list(GCHeap* heap, uint32_t initial_capacity) {
     list->size = 0;
     list->capacity = (initial_capacity < 8) ? 8 : initial_capacity;
     list->elements = (Value*)slab_alloc(&heap->slab, sizeof(Value) * list->capacity);
-    GC_RETURN_NEW(heap, list, "new List");
+    gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)list);
+    return list;
 }
 
 // Slab 対応のリスト拡張処理
@@ -159,7 +288,8 @@ ObjClosure* gc_new_closure(GCHeap* heap, void* function, uint32_t capture_count)
     } else {
         closure->captures = NULL;
     }
-    GC_RETURN_NEW(heap, closure, "new Closure");
+    gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)closure);
+    return closure;
 }
 
 ObjBigInt* gc_new_bigint(GCHeap* heap, uint32_t init_capacity) {
@@ -172,7 +302,8 @@ ObjBigInt* gc_new_bigint(GCHeap* heap, uint32_t init_capacity) {
     bi->capacity = init_capacity;
     bi->sign = true;
     bi->digits = (uint32_t*)slab_alloc(&heap->slab, sizeof(uint32_t) * init_capacity);
-    GC_RETURN_NEW(heap, bi, "new BigInt");
+    gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)slot);
+    return bi;
 }
 
 ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
@@ -184,5 +315,6 @@ ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
     ObjDecimal* dec = &slot->decimal;
     dec->mantissa = mantissa;
     dec->scale = (scale < 0) ? 0 : scale;
-    GC_RETURN_NEW(heap, dec, "new Decimal");
+    gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)dec);
+    return dec;
 }

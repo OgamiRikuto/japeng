@@ -2,6 +2,7 @@
 #include "bcd_class_reader.h"
 #include "bcd.h"
 #include "chunk.h"
+#include "vm_class.h"
 #include "vm_bigint.h"
 #include "vm_decimal.h"
 #include "table.h"
@@ -104,8 +105,7 @@ static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count,
             fread(&id, sizeof(uint32_t), 1, fp);
             Symbol* s = pool_get(pool, pool_count, id);
             if (s == NULL) return make_nil();
-            ObjString* str = gc_new_string(&vm->heap, s->chars, s->length);
-            return make_obj((Obj*)str);
+            return make_obj((Obj*)new_static_string(s->chars, s->length));
         }
         case BCD_VAL_CLASS_REF: {
             uint32_t id;
@@ -120,7 +120,7 @@ static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count,
             fread(&id, sizeof(uint32_t), 1, fp);
             Symbol* s = pool_get(pool, pool_count, id);
             if (s == NULL) return make_nil();
-            return make_obj((Obj*)vm_new_bi_from_string(&vm->heap, s->chars, s->length));
+            return make_obj((Obj*)new_static_bigint(s->chars, s->length));
         }
         case BCD_VAL_DECIMAL: {
             uint32_t id; int32_t scale;
@@ -128,8 +128,7 @@ static Value read_value_with_count(FILE* fp, Symbol** pool, uint32_t pool_count,
             fread(&scale, sizeof(int32_t), 1, fp);
             Symbol* s = pool_get(pool, pool_count, id);
             if (s == NULL) return make_nil();
-            ObjBigInt* mantissa = vm_new_bi_from_string(&vm->heap, s->chars, s->length);
-            return make_obj((Obj*)gc_new_decimal(&vm->heap, mantissa, scale));
+            return make_obj((Obj*)new_static_decimal(s->chars, s->length, scale));
         }
         case BCD_VAL_FUNCTION: {
             ObjFunction* fn = read_function(fp, pool, pool_count, vm);
@@ -157,7 +156,7 @@ Value vm_read_value(FILE* fp, Symbol** pool, VM* vm)
     return read_value_with_count(fp, pool, 0xFFFFFFFF, vm);
 }
 
-static ObjClass* vm_load_class_bcd_with_cid(VM* vm, const char* bcd_path, Symbol* canonical_id)
+static ObjClass* vm_load_class_bcd_impl(VM* vm, const char* bcd_path, Symbol* canonical_id)
 {
     FILE* fp = fopen(bcd_path, "rb");
     if (!fp) return NULL;
@@ -388,6 +387,15 @@ static ObjClass* vm_load_class_bcd_with_cid(VM* vm, const char* bcd_path, Symbol
     bind_native_class_if_needed(klass);
 
     return klass;
+}
+
+static ObjClass* vm_load_class_bcd_with_cid(VM* vm, const char* bcd_path, Symbol* canonical_id)
+{
+     bool prev_gc_enabled = (vm != NULL) ? gc_is_enabled(&vm->heap) : false;
+    if (vm != NULL) gc_set_enabled(&vm->heap, false);
+    ObjClass* loadedClass = vm_load_class_bcd_impl(vm, bcd_path, canonical_id);
+    if (vm != NULL) gc_set_enabled(&vm->heap, prev_gc_enabled);
+    return loadedClass;
 }
 
 ObjClass* vm_load_class_bcd(VM* vm, const char* bcd_path)

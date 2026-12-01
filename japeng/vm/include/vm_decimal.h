@@ -26,4 +26,6 @@ ObjDecimal* vm_dec_div(GCHeap* heap, const ObjDecimal* a, const ObjDecimal* b, i
 int         vm_dec_compare(const ObjDecimal* a, const ObjDecimal* b);
 char*       vm_dec_to_string(const ObjDecimal* dec, size_t* out_len);
 
+ObjDecimal* new_static_decimal(const char* chars, size_t length, int32_t scale);
+
 #endif // VM_DECIMAL_H

@@ -3,6 +3,13 @@
 #include "vm.h"
 #include "chunk.h"
 #include "table.h"
+#include <stdio.h>
+
+#define GC_PROGRESS_STEPS 20
+
+static inline size_t calc_progress_step(size_t total) {
+    return (total >= GC_PROGRESS_STEPS) ? (total / GC_PROGRESS_STEPS) : 1;
+}
 
 static void mark_object(GCHeap* heap, void* ptr, bool is_minor) {
     if (ptr == NULL) return;
@@ -23,7 +30,7 @@ static void mark_object(GCHeap* heap, void* ptr, bool is_minor) {
     switch (header->type) {
         case OBJ_INSTANCE: {
             ObjInstance* inst = (ObjInstance*)slot;
-            for (uint32_t i = 0; i < inst->field_count; i++) { // ★ 全フィールド走査
+            for (uint32_t i = 0; i < inst->field_count; i++) {
                 if (is_obj(inst->fields[i])) {
                     mark_object(heap, as_obj(inst->fields[i]), is_minor);
                 }
@@ -32,7 +39,7 @@ static void mark_object(GCHeap* heap, void* ptr, bool is_minor) {
         }
         case OBJ_LIST: {
             ObjList* list = (ObjList*)slot;
-            for (uint32_t i = 0; i < list->size; i++) { // ★ size に修正
+            for (uint32_t i = 0; i < list->size; i++) {
                 if (is_obj(list->elements[i])) {
                     mark_object(heap, as_obj(list->elements[i]), is_minor);
                 }
@@ -126,24 +133,29 @@ static void mark_roots(VM* vm, bool is_minor) {
         }
     }
 
-    if (is_minor) {
-        for (int i = 0; i < vm->heap.remembered_count; i++) {
-            ObjHeader* old_obj = vm->heap.remembered_set[i];
-            if (old_obj && (old_obj->flags & GC_FLAG_ALLOCATED)) {
-                if (old_obj->type == OBJ_INSTANCE) {
-                    ObjInstance* inst = (ObjInstance*)old_obj;
-                    for (uint32_t f = 0; f < inst->field_count; f++) { // ★ field_count 走査
-                        if (is_obj(inst->fields[f])) {
-                            mark_object(&vm->heap, as_obj(inst->fields[f]), is_minor);
-                        }
-                    }
-                } else if (old_obj->type == OBJ_LIST) {
-                    ObjList* list = (ObjList*)old_obj;
-                    for (uint32_t e = 0; e < list->size; e++) { // ★ size に修正
-                        if (is_obj(list->elements[e])) {
-                            mark_object(&vm->heap, as_obj(list->elements[e]), is_minor);
-                        }
-                    }
+    if (!is_minor) return; 
+    for (int i = 0; i < vm->heap.remembered_count; i++) {
+        ObjHeader* old_obj = vm->heap.remembered_set[i];
+        if (!(old_obj && (old_obj->flags & GC_FLAG_ALLOCATED))) continue;
+        if (old_obj->type == OBJ_INSTANCE) {
+            ObjInstance* inst = (ObjInstance*)old_obj;
+            for (uint32_t f = 0; f < inst->field_count; f++) {
+                if (is_obj(inst->fields[f])) {
+                    mark_object(&vm->heap, as_obj(inst->fields[f]), is_minor);
+                }
+            }
+        } else if (old_obj->type == OBJ_LIST) {
+            ObjList* list = (ObjList*)old_obj;
+            for (uint32_t e = 0; e < list->size; e++) {
+                if (is_obj(list->elements[e])) {
+                    mark_object(&vm->heap, as_obj(list->elements[e]), is_minor);
+                }
+            }
+        } else if (old_obj->type == OBJ_CLOSURE) { // ★ 追加
+            ObjClosure* closure = (ObjClosure*)old_obj;
+            for (uint32_t c = 0; c < closure->capture_count; c++) {
+                if (is_obj(closure->captures[c])) {
+                    mark_object(&vm->heap, as_obj(closure->captures[c]), is_minor);
                 }
             }
         }
@@ -201,57 +213,191 @@ static void free_external_buffer(GCHeap* heap, Slot* slot) {
     }
 }
 
-static void sweep(GCHeap* heap, bool is_minor) {
-    for (size_t i = 0; i < heap->capacity; i++) {
-        Slot* slot = &heap->slots[i];
-        ObjHeader* header = &slot->header;
+static inline bool is_young_value(const GCHeap* heap, Value v) {
+    if (!is_obj(v)) return false;
+    void* ptr = as_obj(v);
+    if (!is_in_dynamic_heap(heap, ptr)) return false;
+    ObjHeader* h = &((Slot*)ptr)->header;
+    if (!(h->flags & GC_FLAG_ALLOCATED)) return false;
+    uint8_t age = (h->flags & GC_AGE_MASK) >> GC_AGE_SHIFT;
+    return age < GC_AGE_MAX;
+}
 
-        if (!(header->flags & GC_FLAG_ALLOCATED)) continue;
-
-        uint8_t age = (header->flags & GC_AGE_MASK) >> GC_AGE_SHIFT;
-        if (is_minor && age >= GC_AGE_MAX) {
-            continue;
-        }
-
-        if (header->flags & GC_FLAG_MARK) {
-            header->flags &= ~GC_FLAG_MARK;
-            if (age < GC_AGE_MAX) {
-                age++;
-                header->flags = (header->flags & ~GC_AGE_MASK) | (age << GC_AGE_SHIFT);
+static bool has_young_reference(const GCHeap* heap, ObjHeader* obj) {
+    switch (obj->type) {
+        case OBJ_INSTANCE: {
+            ObjInstance* inst = (ObjInstance*)obj;
+            for (uint32_t i = 0; i < inst->field_count; i++) {
+                if (is_young_value(heap, inst->fields[i])) return true;
             }
-        } else {
-            free_external_buffer(heap, slot);
-            header->flags = 0;
-            heap->allocated_count--;
-            heap->free_stack[heap->free_top++] = (uint32_t)i;
+            break;
         }
-        if (i % 1024 == 0 || i == heap->capacity - 1) {
-            gc_debug_progress("sweeping...", i + 1, heap->capacity);
+        case OBJ_LIST: {
+            ObjList* list = (ObjList*)obj;
+            for (uint32_t i = 0; i < list->size; i++) {
+                if (is_young_value(heap, list->elements[i])) return true;
+            }
+            break;
+        }
+        case OBJ_CLOSURE: {
+            ObjClosure* closure = (ObjClosure*)obj;
+            for (uint32_t i = 0; i < closure->capture_count; i++) {
+                if (is_young_value(heap, closure->captures[i])) return true;
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    return false;
+}
+
+static void update_gc_threshold(GCHeap* heap) {
+    size_t next = heap->allocated_count * 2;
+    size_t min_threshold = heap->capacity / 4;
+    if (min_threshold < 4) min_threshold = 4;
+    if (next < min_threshold) {
+        next = min_threshold;
+    }
+
+    size_t max_threshold = (heap->capacity * 85) / 100;
+    if (max_threshold < min_threshold) max_threshold = heap->capacity;
+    if (next > max_threshold) {
+        next = max_threshold;
+    }
+    heap->next_gc = next;
+}
+
+static void sweep(GCHeap* heap, bool is_minor) {
+    if (is_minor) {
+        // Minor GC: young_slots (0〜2歳) だけをピンポイント走査
+        size_t total = heap->young_count;
+        size_t step = calc_progress_step(total);
+        size_t new_young_count = 0;
+
+        if (total == 0) {
+            gc_debug_progress("sweeping...", 1, 1);
+        }
+
+        for (size_t idx = 0; idx < total; idx++) {
+            uint32_t slot_idx = heap->young_slots[idx];
+            Slot* slot = gc_get_slot(heap, slot_idx);
+            ObjHeader* header = &slot->header;
+
+            if (!(header->flags & GC_FLAG_ALLOCATED)) continue;
+
+            if (header->flags & GC_FLAG_MARK) {
+                header->flags &= ~GC_FLAG_MARK;
+                uint8_t age = (header->flags & GC_AGE_MASK) >> GC_AGE_SHIFT;
+                if (age < GC_AGE_MAX) {
+                    age++;
+                    header->flags = (header->flags & ~GC_AGE_MASK) | (age << GC_AGE_SHIFT);
+                }
+
+                if (age >= GC_AGE_MAX) {
+                    // 3歳(Old)に昇格 → young_slots から除外
+                    if (has_young_reference(heap, header)) {
+                        gc_remember_add(heap, header);
+                    }
+                } else {
+                    // まだ 1〜2歳なので young_slots に残留
+                    heap->young_slots[new_young_count++] = slot_idx;
+                }
+            } else {
+                // 死亡 → 解放して空きスタックへ戻し、young_slots から除外
+                free_external_buffer(heap, slot);
+                header->flags = 0;
+                heap->allocated_count--;
+                heap->free_stack[heap->free_top++] = slot_idx;
+            }
+
+            if (idx % step == 0 || idx == total - 1) {
+                gc_debug_progress("sweeping...", idx + 1, total);
+            }
+        }
+        heap->young_count = new_young_count;
+    } else {
+        // Full GC: ヒープ全体を走査し、生き残った Young だけで young_slots を再構築
+        size_t new_young_count = 0;
+        size_t step = calc_progress_step(heap->capacity);
+        for (size_t i = 0; i < heap->capacity; i++) {
+            Slot* slot = gc_get_slot(heap, (uint32_t)i);
+            ObjHeader* header = &slot->header;
+
+            if (!(header->flags & GC_FLAG_ALLOCATED)) {
+                if (i % step == 0 || i == heap->capacity - 1) {
+                    gc_debug_progress("sweeping...", i + 1, heap->capacity);
+                }
+                continue;
+            }
+
+            if (header->flags & GC_FLAG_MARK) {
+                header->flags &= ~GC_FLAG_MARK;
+                uint8_t age = (header->flags & GC_AGE_MASK) >> GC_AGE_SHIFT;
+                if (age < GC_AGE_MAX) {
+                    age++;
+                    header->flags = (header->flags & ~GC_AGE_MASK) | (age << GC_AGE_SHIFT);
+                }
+                if (age < GC_AGE_MAX) {
+                    heap->young_slots[new_young_count++] = (uint32_t)i;
+                }
+            } else {
+                free_external_buffer(heap, slot);
+                header->flags = 0;
+                heap->allocated_count--;
+                heap->free_stack[heap->free_top++] = (uint32_t)i;
+            }
+
+            if (i % step == 0 || i == heap->capacity - 1) {
+                gc_debug_progress("sweeping...", i + 1, heap->capacity);
+            }
+        }
+        heap->young_count = new_young_count;
+        // Full GC 後に生存 Young が残っていれば、Old -> Young 参照を再登録
+        if (heap->young_count > 0) {
+            for (size_t i = 0; i < heap->capacity; i++) {
+                Slot* slot = gc_get_slot(heap, (uint32_t)i);
+                ObjHeader* header = &slot->header;
+                if (!(header->flags & GC_FLAG_ALLOCATED)) continue;
+                uint8_t age = (header->flags & GC_AGE_MASK) >> GC_AGE_SHIFT;
+                if (age >= GC_AGE_MAX && has_young_reference(heap, header)) {
+                    gc_remember_add(heap, header);
+                }
+            }
         }
     }
 
+    // Remembered Set の掃除（もう Young を指していない親は解除）
     int new_rem_count = 0;
     for (int i = 0; i < heap->remembered_count; i++) {
         ObjHeader* old_obj = heap->remembered_set[i];
-        if (old_obj->flags & GC_FLAG_ALLOCATED) {
+        if ((old_obj->flags & GC_FLAG_ALLOCATED) && has_young_reference(heap, old_obj)) {
             heap->remembered_set[new_rem_count++] = old_obj;
         } else {
             old_obj->flags &= ~GC_FLAG_REMEMBERED;
         }
-
     }
     heap->remembered_count = new_rem_count;
 }
 
 void gc_collect_minor(VM* vm) {
+    if (vm->heap.force_full_gc) {
+        gc_collect_full(vm);
+        return;
+    }
+    gc_debug_snapshot(vm, "BEFORE MINOR GC");
     gc_debug_announce_start("MINOR");
     mark_roots(vm, true);
     sweep(&vm->heap, true);
+    update_gc_threshold(&vm->heap);
     gc_debug_announce_end(&vm->heap);
+    gc_debug_snapshot(vm, "AFTER MINOR GC");
 }
 
 void gc_collect_full(VM* vm) {
+    gc_debug_snapshot(vm, "BEFORE FULL GC");
     gc_debug_announce_start("FULL");
+    vm->heap.force_full_gc = false;
     for (int i = 0; i < vm->heap.remembered_count; i++) {
         vm->heap.remembered_set[i]->flags &= ~GC_FLAG_REMEMBERED;
     }
@@ -259,5 +405,7 @@ void gc_collect_full(VM* vm) {
 
     mark_roots(vm, false);
     sweep(&vm->heap, false);
+    update_gc_threshold(&vm->heap);
     gc_debug_announce_end(&vm->heap);
+    gc_debug_snapshot(vm, "AFTER FULL GC");
 }

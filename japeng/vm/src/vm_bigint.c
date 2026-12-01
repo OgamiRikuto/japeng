@@ -875,3 +875,20 @@ ObjBigInt* vm_bi_abs_copy(GCHeap* heap, const ObjBigInt* bi) {
     }
     return copy;
 }
+
+ObjBigInt* new_static_bigint(const char* chars, size_t length) {
+    TempBigInt t;
+    tbi_from_string(&t, chars, length);
+
+    ObjBigInt* bi = (ObjBigInt*)calloc(1, sizeof(ObjBigInt));
+    bi->header.type = OBJ_BIGINTEGER;
+    bi->header.flags = 0;
+    bi->length = t.length;
+    bi->capacity = t.length;
+    bi->sign = t.sign;
+    bi->digits = (uint32_t*)malloc(sizeof(uint32_t) * t.length);
+    memcpy(bi->digits, t.digits, sizeof(uint32_t) * t.length);
+
+    tbi_free(&t);
+    return bi;
+}

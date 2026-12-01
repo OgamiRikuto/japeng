@@ -1,0 +1,12 @@
+GC.disable;
+"enabled = {GC.isEnabled}".println;
+"slots = {GC.usedSlots} / {GC.capacity} ({GC.usedBytes} B)".println;
+
+GC.snapshot("Before Collect");
+GC.collectMinor;
+GC.snapshot("After Minor");
+GC.collectFull;
+GC.stats;
+
+GC.enable;
+"enabled = {GC.isEnabled}".println;

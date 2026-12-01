@@ -1,0 +1,18 @@
+class Box based Object:
+    label: String;
+    child: Box;
+    big: Integer;
+    dec: Decimal;
+
+    init: Function = [
+        arg l: String, b: Integer, d: Decimal;
+        label = l;
+        big = b;
+        dec = d;
+        child = null;
+    ];
+
+    set_child: Function = [
+        arg c: Box;
+        child = c;
+    ];

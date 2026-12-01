@@ -72,6 +72,7 @@ typedef struct symbol {
     X(List,         "List") \
     X(Boolean,      "Boolean") \
     X(Fraction,     "Fraction") \
+    X(GC,           "GC") \
     X(Close,        "Close") \
     X(close,        "close") \
     X(Iterable,     "Iterable") \

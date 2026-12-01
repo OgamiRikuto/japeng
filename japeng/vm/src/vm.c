@@ -1,4 +1,5 @@
 #include "vm.h"
+#include "vm_class.h"
 #include "vm_calc.h"
 #include "vm_bigint.h"
 #include "vm_decimal.h"
@@ -7,6 +8,7 @@
 #include "native.h"
 #include "builtins.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DEBUG_TRACE_EXECUTION 0
@@ -98,7 +100,9 @@ void init_vm(VM* vm)
     reset_stack(vm);
     vm->frame_count = 0;
     gc_heap_init(&vm->heap, 100000);
+    // gc_heap_init(&vm->heap, 3000);
     vm->heap.owner_vm = vm;
+    gc_set_enabled(&vm->heap, false);
     vm->globals = new_table(8);
     init_builtin_classes(vm);
 }
@@ -265,8 +269,9 @@ static InterpretResult run(VM* vm, int stop_frame_count)
 
                 if (is_obj(name_val)) {
                     Obj* obj = as_obj(name_val);
-                    if (is_in_dynamic_heap(&vm->heap, obj)) {
-                        // ObjString (新GCスロット) の場合
+                    // if (is_in_dynamic_heap(&vm->heap, obj)) {
+                    if (obj->type == OBJ_STRING) {
+                        // ObjStringの場合
                         ObjString* str = (ObjString*)obj;
                         name = intern_string(string_chars(str), str->length);
                     } else {
@@ -282,7 +287,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
 
                 Value value;
                 if (!table_get(vm->globals, name, &value)) {
-                    // ★★★ 遅延ロード発動！ディスクから .bcd を探索・復元 ★★★
+                    // 遅延ロード発動！ディスクから .bcd を探索・復元
                     ObjClass* loaded_class = vm_resolve_class(vm, name);
                     if (loaded_class != NULL) {
                         value = make_obj((Obj*)loaded_class);
@@ -301,7 +306,8 @@ static InterpretResult run(VM* vm, int stop_frame_count)
 
                 if (is_obj(name_val)) {
                     Obj* obj = as_obj(name_val);
-                    if (is_in_dynamic_heap(&vm->heap, obj)) {
+                    // if (is_in_dynamic_heap(&vm->heap, obj)) {
+                    if (obj->type == OBJ_STRING) {
                         ObjString* str = (ObjString*)obj;
                         name = intern_string(string_chars(str), str->length);
                     } else {
@@ -449,9 +455,9 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             }
             case OP_SET_UPVALUE: {
                 uint32_t slot = get_operand(instruction);
-                Value value = peek(vm, 0); // または pop(vm)
-                // クロージャのキャプチャ配列に書き戻し
+                Value value = peek(vm, 0);
                 frame->closure->captures[slot] = value; 
+                gc_write_barrier(&vm->heap, frame->closure, value);
                 break;
             }
             case OP_JUMP: {
@@ -1192,11 +1198,12 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 ObjList* list = gc_new_list(&vm->heap, count);
     
                 if (count > 0) {
-                    list->capacity = count;
+                    // list->capacity = count;
                     list->size = count;
     
                     for (int i = (int)count - 1; i >= 0; i--) {
                         list->elements[i] = pop(vm);
+                        gc_write_barrier(&vm->heap, list, list->elements[i]);
                     }
                 }
     
@@ -1221,6 +1228,9 @@ InterpretResult interpret(VM* vm, Chunk* chunk)
     frame->chunk = chunk;
     frame->ip = chunk->code;
     frame->slots = vm->stack;
+
+    // gc_set_enabled(&vm->heap, false);
+    gc_set_enabled(&vm->heap, true);
     return run(vm, 0);
 }
 
