@@ -310,43 +310,37 @@ static char* ja_preprocess(const char* src) {
             }
         }
 
-        // 3. 組み込み型・組み込みメソッドの置換 (lib/builtin/dict/*.dict.ja)
-        size_t b_len = 0;
-        const DictEntry* bdef = builtin_match_prefix(&src[r], ja_frontend.lang_code, &b_len);
-        if (bdef) {
-            const char* next_p = &src[r + b_len];
-            if (is_word_boundary(next_p)) {
-                int start_col = orig_col;
-                for (size_t k = 0; k < b_len; ) {
-                    int clen = utf8_char_len((unsigned char)src[r + k]);
-                    orig_col += get_char_width(&src[r + k]);
-                    k += clen;
-                }
-                int end_col = orig_col - 1;
-                r += b_len;
-                emit_token_str(out, &w, bdef->canonical_en, &clean_line, &clean_col, orig_line, start_col, end_col);
-                continue;
-            }
-        }
-
-        // 4. 日本語識別子 / クラス型名の切り出しとプレースホルダー登録
-        if ((unsigned char)src[r] >= 0x80) {
+        // 3. 日本語・日英混在識別子 / クラス型名の切り出し
+        unsigned char first_c = (unsigned char)src[r];
+        if (first_c >= 0x80 || isalpha(first_c) || first_c == '_') {
             int id_start = r;
             int start_col = orig_col;
+            bool has_multibyte = false;
+
             while (src[r] != '\0' && !is_word_boundary(&src[r])) {
+                if ((unsigned char)src[r] >= 0x80) has_multibyte = true;
                 orig_col += get_char_width(&src[r]);
                 r += utf8_char_len((unsigned char)src[r]);
             }
+
             int id_len = r - id_start;
             int end_col = orig_col - 1;
             if (id_len > 0) {
-                const char* ph = register_ja_symbol(&src[id_start], id_len);
-                emit_token_str(out, &w, ph, &clean_line, &clean_col, orig_line, start_col, end_col);
+                if (has_multibyte) {
+                    // 日本語を含む場合のみプレースホルダー化（末尾が「型」なら CLASSTYPE_X）
+                    const char* ph = register_ja_symbol(&src[id_start], id_len);
+                    emit_token_str(out, &w, ph, &clean_line, &clean_col, orig_line, start_col, end_col);
+                } else {
+                    // 純粋な ASCII 識別子・キーワードはそのまま出力
+                    for (int k = 0; k < id_len; k++) {
+                        emit_char(out, &w, src[id_start + k], &clean_line, &clean_col, orig_line, start_col + k);
+                    }
+                }
                 continue;
             }
         }
 
-        // 5. その他 (ASCII 英数字・記号・空白)
+        // 4. その他 (ASCII 英数字・記号・空白)
         int clen = utf8_char_len((unsigned char)src[r]);
         int width = get_char_width(&src[r]);
         int cur_c = orig_col;

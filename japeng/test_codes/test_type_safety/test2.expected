@@ -23,7 +23,7 @@
    30 |     return 12345;
       |                 [1;31m^[0m
 
-[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test2.je:36:1: [1;31mエラー:[0m[1m 型 'Function(; Integer)' の変数 'int_fn' に型 'Function(; Void)' の値を代入することはできません。[0m
+[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test2.je:36:1: [1;31mエラー:[0m[1m 型 '関数型(; 整数型)' の変数 'int_fn' に型 '関数型(; 無型)' の値を代入することはできません。[0m
    36 | ];
       | [1;31m^[0m
 

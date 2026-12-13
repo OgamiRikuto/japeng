@@ -1,0 +1,58 @@
+[EXIT: OK]
+[1;36m====================================================================================[0m
+[1;36m  [GC Snapshot: Before Collect][0m
+  Heap :   12 / 100000 slots (  0.0%) | chunks: 1 | young: 12 | old: 0 | next_gc: 80000 | rem: 0/0
+  Slab : 256 / 393216 B (  0.1%) | Total: 640 / 3593216 B (  0.0%) | AutoGC: OFF
+[1;36m====================================================================================[0m
+heap (32B slots: 12/100000 [chunks:1], young: 12, old: 0):
+  INDEX  AGE  GEN    FLG  TYPE      OWNER       CONTENT
+  ----------------------------------------------------------------------------------
+  0000   0    [32myoung [0m -    Instance  f0:slot0    <inst Object> (fields:0)
+  0001   0    [32myoung [0m -    String    ref/field   <sso:"false">
+  0002   0    [32myoung [0m -    String    ref/field   <sso:"enabled = false">
+  0003   0    [32myoung [0m -    String    ref/field   <sso:"3">
+  0004   0    [32myoung [0m -    String    ref/field   <sso:"slots = 3">
+  0005   0    [32myoung [0m -    String    ref/field   <sso:"slots = 3 / ">
+  0006   0    [32myoung [0m -    String    ref/field   <sso:"100000">
+  0007   0    [32myoung [0m -    String    ref/field   <str* len:18>
+  0008   0    [32myoung [0m -    String    ref/field   <str* len:20>
+  0009   0    [32myoung [0m -    String    ref/field   <sso:"416">
+  0010   0    [32myoung [0m -    String    ref/field   <str* len:23>
+  0011   0    [32myoung [0m -    String    ref/field   <str* len:26>
+
+Slab:
+  64B -> (used: 4/2048)
+    INDEX  HEAP#  OWNER       CONTENT
+    --------------------------------------------------------------------------------
+    2044   #0011  ref/field   <"slots = 3 / 100000 (416 B)">
+    2045   #0010  ref/field   <"slots = 3 / 100000 (416">
+    2046   #0008  ref/field   <"slots = 3 / 100000 (">
+    2047   #0007  ref/field   <"slots = 3 / 100000">
+  128B -> (empty)
+  256B -> (empty)
+  >256B -> (empty)
+====================================================================================
+
+
+[1;36m====================================================================================[0m
+[1;36m  [GC Snapshot: After Minor][0m
+  Heap :    1 / 100000 slots (  0.0%) | chunks: 1 | young: 1 | old: 0 | next_gc: 25000 | rem: 0/0
+  Slab : 0 / 393216 B (  0.0%) | Total: 32 / 3593216 B (  0.0%) | AutoGC: OFF
+[1;36m====================================================================================[0m
+heap (32B slots: 1/100000 [chunks:1], young: 1, old: 0):
+  INDEX  AGE  GEN    FLG  TYPE      OWNER       CONTENT
+  ----------------------------------------------------------------------------------
+  0000   1    [32myoung [0m -    Instance  f0:slot0    <inst Object> (fields:0)
+
+Slab:
+  64B -> (empty)
+  128B -> (empty)
+  256B -> (empty)
+  >256B -> (empty)
+====================================================================================
+
+  Heap :    1 / 100000 slots (  0.0%) | chunks: 1 | young: 1 | old: 0 | next_gc: 25000 | rem: 0/0
+  Slab : 0 / 393216 B (  0.0%) | Total: 32 / 3593216 B (  0.0%) | AutoGC: OFF
+enabled = false
+slots = 3 / 100000 (416 B)
+enabled = true

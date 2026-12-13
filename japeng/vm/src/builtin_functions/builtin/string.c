@@ -5,6 +5,7 @@
 #include "gc_layout.h"
 #include "gc_heap.h"
 #include "vm_decimal.h"
+#include "vm_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -419,6 +420,7 @@ void setup_string(VM* vm)
     vm_define_native(vm->class_string, "toInteger", native_string_toInteger);
     vm_define_native(vm->class_string, "toFloat",   native_string_toFloat);
     vm_define_native(vm->class_string, "toDecimal", native_string_toDecimal);
+    vm_define_native(vm->class_string, "format", native_string_format);
 
     table_set(vm->globals, sym_String, make_obj((Obj*)vm->class_string));
 }

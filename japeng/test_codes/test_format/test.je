@@ -1,0 +1,29 @@
+// 1. 整数 (ゼロ埋め・幅・符号・進数・小数拡大・BigInt)
+n: Integer = 42;
+neg: Integer = -42;
+"int dec : [{n:04d}] [{n:4}] [{n:-4}] [{n:+05d}] [{neg:05d}]".println;
+"int hex : [{255:x}] [{255:04X}] [{10:08b}] [{64:o}]".println;
+"int->f  : [{5:.2f}] [{5:6.1}]".println;
+big: Integer = 100000000000000000000;
+"bigint  : [{big:x}] [{big:.2f}]".println;
+
+// 2. Float (0.1+0.2 の正体暴き + 表揃え)
+f1: Float = 0.1;
+f2: Float = 0.2;
+"float   : [{f1 + f2:.17f}] [{33.333:5.1f}%] [{100.0:5.1}%] [{1.5:6}]".println;
+
+// 3. Decimal (任意精度 + 世界標準の最近接偶数丸め確認)
+d1: Decimal = 2.5;
+d2: Decimal = 3.5;
+d3: Decimal = 9.99;
+d4: Decimal = 0.1;
+d5: Decimal = 0.2;
+"dec rnd : [2.5->{d1:.0f}] [3.5->{d2:.0f}] [9.99->{d3:.1f}] [0.1+0.2->{d4 + d5:.17f}]".println;
+
+// 4. String & Object (日本語全角幅揃え・左寄せ・切り詰め・Boolean)
+"str en  : [{"abc":8}] [{"abc":-8}] [{"abcdef":.3}]".println;
+"str ja  : [{"犬":6}] [{"ネコ":6}] [{"あいうえお":-10}]".println;
+
+
+// 5. 式・メソッド呼び出しとの組み合わせ
+"expr    : [{(1.toFloat / 3.toFloat) * 100.0:5.1f}%]".println;

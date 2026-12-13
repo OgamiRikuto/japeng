@@ -6,6 +6,7 @@
 #include "defs.h"
 // Flex 側のシンボル
 extern int yylex(void);
+extern void lexer_reset_interp(void);
 YYSTYPE yylval;
 YYLTYPE yylloc;
 Location current_ast_loc = {0};
@@ -1095,7 +1096,6 @@ ASTNode* parse_interpolated_string(Parser* p)
             Token text_tok = consume(p, STR_TEXT);
             ASTNode* text_node = create_literal_node(TOKEN_STRING, text_tok.symbol);
 
-            // 先頭が空文字列なら置き換え、既に文字があれば + で結合 (最適化)
             if (root->kind == AST_LITERAL && root->literal.kind == TOKEN_STRING && root->literal.raw->length == 0) {
                 root = text_node;
             } else {
@@ -1104,11 +1104,35 @@ ASTNode* parse_interpolated_string(Parser* p)
             }
         } else if (match(p, STR_EXPR_OPEN)) {
             ASTNode* expr = parse_expression(p);
-            consume(p, STR_EXPR_CLOSE);
+            if (expr) expr->is_parenthesized = true;
 
-            // expr.toString() ノードを合成して + で結合
-            ASTNode* to_str_msg = create_identifier_node(intern_cstr("toString"));
-            ASTNode* str_expr   = create_send_node(expr, to_str_msg, NULL);
+            ASTNode* str_expr = NULL;
+            if (match(p, STR_FORMAT_COLON)) {
+                Location colon_loc = previous(p).loc;
+                Symbol* spec_sym = new_string("", 0);
+                Location spec_loc = colon_loc;
+
+                if (check(p, STR_FORMAT_SPEC)) {
+                    Token spec_tok = consume(p, STR_FORMAT_SPEC);
+                    spec_sym = spec_tok.symbol;
+                    spec_loc = spec_tok.loc;
+                }
+                consume(p, STR_EXPR_CLOSE);
+
+                ASTNode* fmt_msg  = create_identifier_node(intern_cstr("format"));
+                fmt_msg->loc = colon_loc;
+                ASTNode* spec_arg = create_literal_node(TOKEN_STRING, spec_sym);
+                spec_arg->loc = spec_loc;
+
+                str_expr = create_send_node(expr, fmt_msg, spec_arg);
+                str_expr->loc = expr ? expr->loc : colon_loc;
+            } else {
+                consume(p, STR_EXPR_CLOSE);
+
+                ASTNode* to_str_msg = create_identifier_node(intern_cstr("toString"));
+                str_expr = create_send_node(expr, to_str_msg, NULL);
+                if (expr) str_expr->loc = expr->loc;
+            }
 
             if (root->kind == AST_LITERAL && root->literal.kind == TOKEN_STRING && root->literal.raw->length == 0) {
                 root = str_expr;
@@ -1225,6 +1249,7 @@ ASTNode* parse_list_literal(Parser* p)
 extern int yycolumn;
 // Bison 互換エントリポイント (parse.c からそのまま呼ばれる)
 int yyparse(void) {
+    lexer_reset_interp();
     yycolumn = 1;
     current_ast_loc.filename = current_filename;
     current_ast_loc.line     = 1;

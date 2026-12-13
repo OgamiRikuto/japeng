@@ -78,11 +78,81 @@ ClassBinding* register_class_binding(Compiler* c, Symbol* local_name, Symbol* ca
 // 2. 辞書ロード (.dict.<lang>)
 // -----------------------------------------------------------------------------
 
+void register_dict_alias(Table** dict_table, const char* alias_str, const char* original_str)
+{
+    if (*dict_table == NULL) *dict_table = new_table(16);
+
+    Symbol* sym_alias    = intern_cstr(alias_str);
+    Symbol* sym_original = intern_cstr(original_str);
+
+    AliasNode* head = NULL;
+    Value existing;
+    if (table_get(*dict_table, sym_alias, &existing)) {
+        head = (AliasNode*)as_obj(existing);
+        for (AliasNode* n = head; n != NULL; n = n->next) {
+            if (n->canonical == sym_original) return;
+        }
+    }
+
+    AliasNode* node = (AliasNode*)malloc(sizeof(AliasNode));
+    node->header.type = 0;
+    node->canonical   = sym_original;
+    node->next        = head;
+
+    table_set(*dict_table, sym_alias, make_obj((Obj*)node));
+}
+
 static void register_module_alias_cb(const char* alias_str, const char* original_str, void* user_data)
 {
     Compiler* c = (Compiler*)user_data;
-    if (c->dict_aliases == NULL) c->dict_aliases = new_table(16);
-    table_set(c->dict_aliases, intern_cstr(alias_str), make_obj((Obj*)intern_cstr(original_str)));
+    register_dict_alias(&c->dict_aliases, alias_str, original_str);
+}
+
+// ルートコンパイラに対して1回だけ lib/builtin/dict/*.dict.<lang> を読み込む
+void ensure_builtin_dicts_loaded(Compiler* c)
+{
+    if (c == NULL) return;
+    Compiler* root = c;
+    while (root->enclosing != NULL) root = root->enclosing;
+
+    if (root->builtin_dict_loaded) return;
+    if (root->filename == NULL) return;
+
+    const char* lang = get_lang_code_from_filename(root->filename);
+    if (strcmp(lang, "en") == 0) {
+        root->builtin_dict_loaded = true;
+        return;
+    }
+
+    root->builtin_dict_loaded = true;
+
+    char lib_dir[PATH_MAX];
+    get_japeng_lib_dir_buf(lib_dir, sizeof(lib_dir));
+
+    char dict_dir[PATH_MAX];
+    snprintf(dict_dir, sizeof(dict_dir), "%s/builtin/dict", lib_dir);
+    if (!dir_exists(dict_dir)) {
+        snprintf(dict_dir, sizeof(dict_dir), "%s/builtins/dict", lib_dir);
+    }
+
+    DIR* dir = opendir(dict_dir);
+    if (!dir) return;
+
+    char suffix[64];
+    snprintf(suffix, sizeof(suffix), ".dict.%s", lang);
+    size_t suffix_len = strlen(suffix);
+
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != NULL) {
+        size_t name_len = strlen(entry->d_name);
+        if (name_len > suffix_len &&
+            strcmp(entry->d_name + name_len - suffix_len, suffix) == 0) {
+            char full_path[PATH_MAX];
+            snprintf(full_path, sizeof(full_path), "%s/%s", dict_dir, entry->d_name);
+            parse_dict_file(full_path, register_module_alias_cb, root);
+        }
+    }
+    closedir(dir);
 }
 
 void load_module_dict(Compiler* c, const char* target_file, const char* cur_filename)

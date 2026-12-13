@@ -411,6 +411,10 @@ static const char* const error_table[ERR_COUNT][LANG_COUNT] = {
     [ERR_NOT_CALLABLE] = {
         [LANG_EN] = "Target object is not callable.",
         [LANG_JA] = "呼び出し可能なオブジェクトではありません。"
+    },
+    [ERR_INVALID_FORMAT_SPEC] = {
+        [LANG_EN] = "Invalid format specifier '%1$s' for type '%2$s'.",
+        [LANG_JA] = "型 '%2$s' に対して不正な書式指定子 '%1$s' が指定されました。"
     }
 };
 

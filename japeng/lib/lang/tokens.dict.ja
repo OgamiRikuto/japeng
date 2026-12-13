@@ -44,3 +44,5 @@ STR_CLOSE: 文字列の終わり
 STR_EXPR_OPEN: 文字列変数の始まり
 STR_EXPR_CLOSE: 文字列変数の終わり
 STR_TEXT: 文字列本体
+STR_FORMAT_COLON: ':'
+STR_FORMAT_SPEC: 書式指定子

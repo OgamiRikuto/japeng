@@ -936,6 +936,7 @@ void compile_mesage_send(Compiler* c, ASTNode* node, Symbol* msg)
         }
 
         ClassDef* superclass = c->current_class->superclass;
+        msg = resolve_member_alias(c, superclass, msg, false);
         TypeInfo* formal_fn_type = find_method_type(superclass, msg);
         int vtable_idx = get_vtable_index(superclass, msg);
 

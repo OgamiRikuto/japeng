@@ -1,5 +1,5 @@
 [EXIT: ERROR]
-[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_constructer/test.je:3:16: [1;31mエラー:[0m[1m 型の不一致です (期待される型: 'Integer', 実際の型: 'String')。[0m
+[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_constructer/test.je:3:16: [1;31mエラー:[0m[1m 型の不一致です (期待される型: '整数型', 実際の型: '文字列型')。[0m
     3 | List<Integer>("a", 2, 3).println;
       |                [1;31m^[0m
 

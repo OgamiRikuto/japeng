@@ -18,6 +18,14 @@ static Symbol* resolve_and_intern(const char* text) {
     return intern_cstr(orig ? orig : text);
 }
 
+#define MAX_INTERP_DEPTH 64
+static int interp_nest_depth[MAX_INTERP_DEPTH];
+static int interp_level = 0;
+
+#define IS_IN_INTERP_EXPR() \
+    (yy_start_stack_ptr > 0 && yy_top_state() == IN_STR && \
+     interp_level > 0 && interp_level <= MAX_INTERP_DEPTH)
+
 #define YY_USER_ACTION \
     yylloc.first_line   = yylineno; \
     yylloc.first_column = yycolumn; \
@@ -32,7 +40,7 @@ static Symbol* resolve_and_intern(const char* text) {
 %option nounput
 %option yylineno
 %option stack
-%x IN_STR
+%x IN_STR IN_FMT
 %%
 "class"	{ return CLASS; }
 "interface" { return INTERFACE; }
@@ -54,7 +62,10 @@ static Symbol* resolve_and_intern(const char* text) {
 "true"	{ yylval.literal = new_string(yytext, yyleng); return TRUE_LITERAL; }
 "false"	{ yylval.literal = new_string(yytext, yyleng); return FALSE_LITERAL; }
 "null"	{ yylval.literal = new_string(yytext, yyleng); return NULL_LITERAL; }
-"L["    { return L_LIST_BLACKET; }
+"L["    {
+            if (IS_IN_INTERP_EXPR()) interp_nest_depth[interp_level - 1]++;
+            return L_LIST_BLACKET;
+}
 [A-Z][a-zA-Z0-9_]*	{ yylval.symbol = resolve_and_intern(yytext); return CLASS_NAME; }
 [a-z_][a-zA-Z0-9_]*	{ yylval.symbol = resolve_and_intern(yytext); return IDENTIFIER; }
 [0-9]+				{ yylval.literal = new_string(yytext, yyleng); return INTEGER; }
@@ -68,10 +79,13 @@ static Symbol* resolve_and_intern(const char* text) {
 }
 
 <IN_STR>"{" {
+    if (interp_level < MAX_INTERP_DEPTH) {
+        interp_nest_depth[interp_level] = 0;
+    }
+    interp_level++;
     yy_push_state(INITIAL);
     return STR_EXPR_OPEN;
 }
-
 <IN_STR>"\"" {
     yy_pop_state();
     return STR_CLOSE;
@@ -113,9 +127,32 @@ static Symbol* resolve_and_intern(const char* text) {
 "}" {
     /* スタックに状態が存在し、かつ直前が文字列モードの場合のみ復帰 */
     if (yy_start_stack_ptr > 0 && yy_top_state() == IN_STR) {
+        if (interp_level > 0) interp_level--;
         yy_pop_state();
         return STR_EXPR_CLOSE;
     }
+    return UNKNOWN;
+}
+<IN_FMT>"}" {
+    if (interp_level > 0) interp_level--;
+    yy_pop_state();
+    return STR_EXPR_CLOSE;
+}
+<IN_FMT>[^}"\n]+ {
+    yylval.symbol = intern_string(yytext, yyleng);
+    return STR_FORMAT_SPEC;
+}
+<IN_FMT>"\"" {
+    /* '}' が閉じられる前に文字列が閉じた場合は IN_STR へ戻してパーサーにエラーを任せる */
+    yyless(0);
+    if (interp_level > 0) interp_level--;
+    yy_pop_state();
+}
+<IN_FMT>"\n" {
+    yycolumn = 1;
+    linecounter++;
+    if (interp_level > 0) interp_level--;
+    yy_pop_state();
     return UNKNOWN;
 }
 	/*\"[^\"\n]*\" 		{ yylval.symbol = unquote_and_intern(yytext, strlen(yytext)); return STRING; }*/
@@ -151,12 +188,35 @@ static Symbol* resolve_and_intern(const char* text) {
 "..."				{ return ELLIPSIS; }
 ","					{ return COMMA; }
 "."					{ return DOT; }
-":"					{ return COLON; }
+":"                 {
+                        if (IS_IN_INTERP_EXPR() && interp_nest_depth[interp_level - 1] == 0) {
+                            yylval.symbol = NULL;
+                            BEGIN(IN_FMT);
+                            return STR_FORMAT_COLON;
+                        }
+                        return COLON;
+                    }
 ";"					{ return SEMICOLON; }
-"("					{ return L_PAR; }
-")"					{ return R_PAR; }
-"["					{ return L_BLACKET; }
-"]"					{ return R_BLACKET; }
+"(" {
+    if (IS_IN_INTERP_EXPR()) interp_nest_depth[interp_level - 1]++;
+    return L_PAR;
+}
+")" {
+    if (IS_IN_INTERP_EXPR() && interp_nest_depth[interp_level - 1] > 0) {
+        interp_nest_depth[interp_level - 1]--;
+    }
+    return R_PAR;
+}
+"[" {
+    if (IS_IN_INTERP_EXPR()) interp_nest_depth[interp_level - 1]++;
+    return L_BLACKET;
+}
+"]" {
+    if (IS_IN_INTERP_EXPR() && interp_nest_depth[interp_level - 1] > 0) {
+        interp_nest_depth[interp_level - 1]--;
+    }
+    return R_BLACKET;
+}
 "\n"				{ yycolumn = 1; linecounter++; }
 [ \t\r]+			{ }
 .					{ return UNKNOWN; }
@@ -196,4 +256,8 @@ Symbol* unquote_and_intern(const char* text, int len) {
     memcpy(buf, text + 1, content_len);
     buf[content_len] = '\0';
     return new_string(buf, content_len);
+}
+
+void lexer_reset_interp(void) {
+    interp_level = 0;
 }

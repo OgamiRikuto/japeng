@@ -50,6 +50,7 @@ typedef struct compiler {
     Table*      class_bindings;
     Table*      imported_classes;
     Table*      dict_aliases;
+    bool        builtin_dict_loaded;
     struct compiler* enclosing;
     Chunk* chunk;
     const char* output_dir;

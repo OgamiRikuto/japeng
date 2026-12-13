@@ -181,14 +181,20 @@ ClassDef* resolve_class(Compiler* c, Symbol* name)
         return binding->klass;
     }
 
-    // 2. 辞書エイリアス（日本語名など）を本名に変換して ClassBinding を再検索
-    Symbol* alias_target = resolve_name_alias(c, name);
-    if (alias_target != NULL && alias_target != name) {
-        binding = find_class_binding(c, alias_target);
-        if (binding != NULL && binding->klass != NULL) {
-            return binding->klass;
+    // 2. 辞書エイリアス（日本語名など）の候補を順に探索
+    AliasNode* cand = lookup_dict_alias_head(c, name);
+    if (cand != NULL) {
+        for (AliasNode* n = cand; n != NULL; n = n->next) {
+            Symbol* s = n->canonical;
+            binding = find_class_binding(c, s);
+            if (binding != NULL && binding->klass != NULL) {
+                return binding->klass;
+            }
+            if (is_builtin(s)) {
+                name = s;
+                break;
+            }
         }
-        name = alias_target;
     }
 
     // 3. ビルトインクラス (Object, Integer, String, Iterable 等)
@@ -529,6 +535,7 @@ static void reserve_class_vtable_slots(Compiler* c, ClassDef* klass, ASTNode* no
             is_static = receiver->var_decl.is_static;
         }
         if (!is_static && target_name && args && args->kind == AST_BLOCK) {
+            target_name = resolve_name_alias(c, target_name); // ★ 追加
             add_or_override_vtable_slot(klass, target_name, make_nil());
         }
         return;
@@ -536,7 +543,7 @@ static void reserve_class_vtable_slots(Compiler* c, ClassDef* klass, ASTNode* no
 
     if (node->kind == AST_FIELD_DECL) {
         if (node->field_decl.is_static) return;
-        Symbol* member_name = node->field_decl.identifier->identifier.name;
+        Symbol* member_name = resolve_name_alias(c, node->field_decl.identifier->identifier.name); // ★ 変更
         TypeInfo* member_type = build_type_info(c, node->field_decl.type);
         if (member_type && member_type->name == sym_Function) {
             if (node->field_decl.default_data && node->field_decl.default_data->kind == AST_SEND) {
@@ -589,7 +596,7 @@ static void compile_class_members(Compiler* c, ClassDef* klass, ASTNode* node)
     }
 
     if (node->kind == AST_FIELD_DECL) {
-        Symbol* member_name = node->field_decl.identifier->identifier.name;
+        Symbol* member_name = resolve_name_alias(c, node->field_decl.identifier->identifier.name);
         TypeInfo*  member_type = build_type_info(c, node->field_decl.type);
         ASTNode*   from_node   = node->field_decl.from_class;
         bool       is_static   = node->field_decl.is_static;
@@ -766,6 +773,7 @@ static void compile_class_members(Compiler* c, ClassDef* klass, ASTNode* node)
         }
         
         if (target_name == NULL) return;
+        target_name = resolve_name_alias(c, target_name);
         
         ClassDef* from_class = NULL;
         if (from_node != NULL) {
@@ -1040,6 +1048,7 @@ static void declare_class_member_signatures(Compiler* c, ClassDef* klass, ASTNod
             type_params_node = receiver->var_decl.type_params;
             is_static        = receiver->var_decl.is_static;
         }
+        if (target_name) target_name = resolve_name_alias(c, target_name);
 
         // メソッドの場合
         if (target_name && args && args->kind == AST_BLOCK) {
@@ -1068,7 +1077,7 @@ static void declare_class_member_signatures(Compiler* c, ClassDef* klass, ASTNod
     }
 
     if (node->kind == AST_FIELD_DECL) {
-        Symbol* member_name = node->field_decl.identifier->identifier.name;
+        Symbol* member_name = resolve_name_alias(c, node->field_decl.identifier->identifier.name);
         TypeInfo* member_type = build_type_info(c, node->field_decl.type);
         bool is_static = node->field_decl.is_static;
 
@@ -1436,8 +1445,6 @@ void compile_class_body(Compiler* c, ASTNode* node)
     }
 
     klass->state = CLASS_STATE_COMPILED;
-    fprintf(stderr, "\033[1;36m[COMPILED CLASS]\033[0m %s (file: %s)\n", 
-            class_name->chars, node->loc.filename ? node->loc.filename : "unknown");
 
     if (had_compile_error) return;
 

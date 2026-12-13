@@ -1,5 +1,5 @@
 [EXIT: ERROR]
-[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test.je:23:26: [1;31mエラー:[0m[1m 型 'List<String>' の変数 'str_list' に型 'List<Integer>' の値を代入することはできません。[0m
+[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test.je:23:26: [1;31mエラー:[0m[1m 型 'リスト型<文字列型>' の変数 'str_list' に型 'リスト型<整数型>' の値を代入することはできません。[0m
    23 | str_list: List<String> = int_list; // 型引数 (Integer vs String) を無視して通らないか？
       |                          [1;31m^~~~~~~~[0m
 
@@ -19,11 +19,11 @@
    47 |     return 12345; // String を期待しているのに Integer を返している
       |                 [1;31m^[0m
 
-[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test.je:48:1: [1;31mエラー:[0m[1m 型 'Function(Integer; String)' の変数 'bad_fn' に型 'Function(Integer; Void)' の値を代入することはできません。[0m
+[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test.je:48:1: [1;31mエラー:[0m[1m 型 '関数型(整数型; 文字列型)' の変数 'bad_fn' に型 '関数型(整数型; 無型)' の値を代入することはできません。[0m
    48 | ];
       | [1;31m^[0m
 
-[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test.je:61:53: [1;31mエラー:[0m[1m 関数 'run_callback' の第 1 引数の型が一致しません (期待される型: 'Function(Integer; String)', 実際の型: 'Function(String; String)')。[0m
+[1m/Users/tamp/Desktop/JapEng/japeng/test_codes/test_type_safety/test.je:61:53: [1;31mエラー:[0m[1m 関数 'run_callback' の第 1 引数の型が一致しません (期待される型: '関数型(整数型; 文字列型)', 実際の型: '関数型(文字列型; 文字列型)')。[0m
    61 | run_callback([ arg s: String; ret String; return s; ]);
       |                                                     [1;31m^[0m
 

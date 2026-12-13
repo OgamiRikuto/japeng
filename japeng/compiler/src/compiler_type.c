@@ -1,4 +1,5 @@
 #include "compiler_internal.h"
+#include "builtin_convert.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -546,6 +547,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
 {
     if (send_node == NULL || rec_type == NULL) return new_type_info(sym_Error, 0);
 
+    Symbol* raw_msg = send_node->send.message->identifier.name;
     Symbol* msg = resolve_name_alias(c, send_node->send.message->identifier.name);
 
     // 1. すでにエラーが出ている場合は、連鎖エラーを出さずに黙って Error を返す
@@ -588,6 +590,8 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         error_compile(send_node, ERR_CLASS_NOT_REGISTERED, rec_type->name->chars);
         return new_type_info(sym_Error, 0);
     }
+
+    msg = resolve_member_alias(c, klass, raw_msg, true);
 
     bool is_class_receiver = false;
     if (send_node->send.receiver->kind == AST_IDENTIFIER) {
@@ -1394,13 +1398,13 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 class_name = node->construct.class_node->klass.classname->identifier.name;
             }
 
-            Symbol* name = resolve_name_alias(c, class_name);
-            ClassDef* klass = resolve_class(c, name);
+            ClassDef* klass = resolve_class(c, class_name);
             if (klass == NULL) {
                 error_compile(node, ERR_CLASS_NOT_REGISTERED, class_name ? class_name->chars : "unknown");
                 emit_constant(c, make_nil());
                 return new_type_info(sym_Error, 0);
             }
+            Symbol* name = klass->name;
             if (klass->is_interface) {
                 error_compile(node, ERR_CANNOT_INSTANTIATE_INTERFACE, class_name->chars);
                 emit_constant(c, make_nil());
@@ -1648,13 +1652,14 @@ static void type_to_string_rec(TypeInfo* type, char* out, size_t max_len)
         return;
     }
     if (type->name == sym_Auto) {
-        strncat(out, "Auto", max_len - strlen(out) - 1);
+        strncat(out, builtin_from_canonical("Auto", current_lang), max_len - strlen(out) - 1);
         return;
     }
 
     // 1. 高階関数の場合: Function(引数...; 戻り値...)
     if (type->name == sym_Function) {
-        strncat(out, "Function(", max_len - strlen(out) - 1);
+        strncat(out, builtin_from_canonical("Function", current_lang), max_len - strlen(out) - 1);
+        strncat(out, "(", max_len - strlen(out) - 1);
 
         // 引数リスト (0個なら何も出力されない)
         for (int i = 0; i < type->param_count; i++) {
@@ -1681,7 +1686,8 @@ static void type_to_string_rec(TypeInfo* type, char* out, size_t max_len)
 
     // 2. ジェネリクス・クラス型の場合 (例: List Integer)
     if (type->type_arg_count > 0) {
-        strncat(out, type->name ? type->name->chars : "unknown", max_len - strlen(out) - 1);
+        const char* disp = type->name ? builtin_from_canonical(type->name->chars, current_lang) : "unknown";
+        strncat(out, disp, max_len - strlen(out) - 1);
         strncat(out, "<", max_len - strlen(out) - 1);
         for (int i = 0; i < type->type_arg_count; i++) {
             if (i > 0) strncat(out, ", ", max_len - strlen(out) - 1);
@@ -1692,7 +1698,8 @@ static void type_to_string_rec(TypeInfo* type, char* out, size_t max_len)
     }
 
     // 3. 通常クラス・基本型
-    strncat(out, type->name ? type->name->chars : "unknown", max_len - strlen(out) - 1);
+    const char* disp = type->name ? builtin_from_canonical(type->name->chars, current_lang) : "unknown";
+    strncat(out, disp, max_len - strlen(out) - 1);
 }
 
 char* type_to_string(TypeInfo* type) 

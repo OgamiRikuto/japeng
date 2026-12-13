@@ -59,6 +59,8 @@ typedef enum {
     STR_EXPR_OPEN,
     STR_EXPR_CLOSE,
     STR_TEXT,
+    STR_FORMAT_COLON,
+    STR_FORMAT_SPEC,
 
     TOKEN_COUNT
 } TokenType;

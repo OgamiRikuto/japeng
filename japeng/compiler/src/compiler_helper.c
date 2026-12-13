@@ -11,6 +11,7 @@ void init_compiler(Compiler* compiler, Chunk* chunk)
     compiler->class_bindings = NULL;
     compiler->imported_classes = NULL;
     compiler->dict_aliases = NULL;
+    compiler->builtin_dict_loaded = false;
     compiler->enclosing = NULL;
     compiler->chunk = chunk;
     compiler->output_dir = ".";
@@ -438,22 +439,28 @@ Value parse_ast_literal_with_expected(ASTNode* node, TypeInfo* expected_type, Ty
     }
 }
 
-// 名前（シンボル）から辞書マッピングを走査して正準シンボルを返す
-Symbol* resolve_name_alias(Compiler* c, Symbol* name)
+// 候補リストの先頭を返す
+AliasNode* lookup_dict_alias_head(Compiler* c, Symbol* name)
 {
-    if (name == NULL || c == NULL) return name;
+    if (name == NULL || c == NULL) return NULL;
+    ensure_builtin_dicts_loaded(c);
 
-    // 辞書エイリアステーブルを走査 (ファイル型 -> File, 開く -> open など)
     for (Compiler* comp = c; comp != NULL; comp = comp->enclosing) {
         if (comp->dict_aliases != NULL) {
             Value val;
             if (table_get(comp->dict_aliases, name, &val)) {
-                return (Symbol*)as_obj(val);
+                return (AliasNode*)as_obj(val);
             }
         }
     }
+    return NULL;
+}
 
-    return name;
+// 単一シンボルが欲しい箇所用（先頭候補を返す）
+Symbol* resolve_name_alias(Compiler* c, Symbol* name)
+{
+    AliasNode* head = lookup_dict_alias_head(c, name);
+    return head ? head->canonical : name;
 }
 
 bool is_type_parameter(Compiler* c, Symbol* name)
@@ -471,4 +478,24 @@ bool is_type_parameter(Compiler* c, Symbol* name)
         }
     }
     return false;
+}
+
+Symbol* resolve_member_alias(Compiler* c, ClassDef* klass, Symbol* raw_name, bool include_fields)
+{
+    if (raw_name == NULL || c == NULL) return raw_name;
+
+    AliasNode* cand = lookup_dict_alias_head(c, raw_name);
+    if (cand == NULL) return raw_name;
+
+    if (klass != NULL) {
+        for (AliasNode* n = cand; n != NULL; n = n->next) {
+            Symbol* s = n->canonical;
+            if (find_method_type(klass, s) != NULL) return s;
+            if (include_fields &&
+                (find_static_field_index(klass, s) != -1 || find_field_index(klass, s) != -1)) {
+                return s;
+            }
+        }
+    }
+    return cand->canonical;
 }

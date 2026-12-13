@@ -1,6 +1,7 @@
 #include "common.h"
 #include "vm_bigint.h"
 #include "vm_decimal.h"
+#include "vm_format.h"
 #include "vm.h"
 #include "builtins.h"
 
@@ -353,6 +354,7 @@ void setup_number(VM* vm)
     vm_define_native(vm->class_integer, "toString", native_int_toString);
     vm_define_native(vm->class_integer, "toFloat",   native_int_toFloat);
     vm_define_native(vm->class_integer, "toDecimal", native_int_toDecimal);
+    vm_define_native(vm->class_integer, "format", native_int_format);
 
     // Float クラス
     vm->class_float = vm_new_class(sym_Float, vm->class_object);
@@ -360,6 +362,7 @@ void setup_number(VM* vm)
     vm_define_native(vm->class_float, "toString", native_float_toString);
     vm_define_native(vm->class_float, "toInteger", native_float_toInteger);
     vm_define_native(vm->class_float, "toDecimal", native_float_toDecimal);
+    vm_define_native(vm->class_float, "format", native_float_format);
 
     // Decimal クラス (★ 第3引数はスーパークラスなので vm->class_object を指定！)
     vm->class_decimal = vm_new_class(sym_Decimal, vm->class_object);
@@ -367,4 +370,5 @@ void setup_number(VM* vm)
     vm_define_native(vm->class_decimal, "toString", native_decimal_toString);
     vm_define_native(vm->class_decimal, "toInteger", native_decimal_toInteger);
     vm_define_native(vm->class_decimal, "toFloat",   native_decimal_toFloat);
+    vm_define_native(vm->class_decimal, "format", native_decimal_format);
 }

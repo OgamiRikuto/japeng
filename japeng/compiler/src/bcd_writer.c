@@ -491,6 +491,9 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
     fseek(fp, 0, SEEK_SET);
     fwrite(&header, sizeof(BcdHeader), 1, fp);
 
+    fprintf(stderr, "\033[1;36m[COMPILED CLASS]\033[0m %s (file: %s)\n",
+            klass->name->chars, source_filename ? source_filename : "unknown");
+            
     fclose(fp);
     return true;
 }

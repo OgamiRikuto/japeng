@@ -2,8 +2,6 @@
 #define COMMON_H
 
 #include "bcd.h"
-// #include "bigint.h"
-// #include "decimal.h"
 #include "chunk.h"
 #include "literal.h"
 #include "opcode.h"

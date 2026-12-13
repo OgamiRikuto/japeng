@@ -9,7 +9,7 @@
 #include "common.h"
 
 #define DEBUG_CHUNK_WRITE 0
-#define DEBUG_CLASS_WRITE 0
+#define DEBUG_CLASS_WRITE 1
 #define DEBUG_COMPILE_KIND 0
 #define DEBUG_LOOP_WRITE 0
 
@@ -101,8 +101,17 @@ char* type_to_string(TypeInfo* type);
 TypeInfo* extract_iterable_element_type(Compiler* c, TypeInfo* rec_type);
 
 // モジュール用
-// void compile_import(Compiler* c, ASTNode* node);
+typedef struct AliasNode {
+    Obj header;
+    Symbol* canonical;
+    struct AliasNode* next;
+} AliasNode;
+
+void register_dict_alias(Table** dict_table, const char* alias_str, const char* original_str);
+void ensure_builtin_dicts_loaded(Compiler* c);
+AliasNode* lookup_dict_alias_head(Compiler* c, Symbol* name);
 Symbol* resolve_name_alias(Compiler* c, Symbol* name);
+Symbol* resolve_member_alias(Compiler* c, ClassDef* klass, Symbol* raw_name, bool include_fields);
 
 
 #endif

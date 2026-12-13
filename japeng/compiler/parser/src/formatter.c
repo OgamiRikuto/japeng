@@ -205,7 +205,7 @@ static char* normalize_chars(const char* src)
 }
 
 // =============================================================================
-// 4. パス 2: 行インデント整形 (既存ロジックを維持)
+// 4. パス 2: 行インデント整形 
 // =============================================================================
 char* format_code(const char* src) 
 {
@@ -246,35 +246,77 @@ char* format_code(const char* src)
         consecutive_empty_lines = 0;
 
         // クラス宣言でインデントリセット
-        if (strncmp(&normalized[content_start], "class", 5) == 0 ||
-            strncmp(&normalized[content_start], "クラス", 9) == 0) {
+        bool is_class_header = (strncmp(&normalized[content_start], "class", 5) == 0 ||
+                                strncmp(&normalized[content_start], "クラス", 9) == 0);
+        if (is_class_header) {
             indent_level = 0;
         }
 
-        // 閉じ括弧 ] でインデントを下げる
-        if (normalized[content_start] == ']' || strncmp(&normalized[content_start], "』", 3) == 0) {
-            if (indent_level > 0) indent_level--;
+        // クラス終端の単独 ';' 行もリセット
+        if (content_end - content_start == 1 && normalized[content_start] == ';') {
+            indent_level = 0;
         }
 
+        // 行頭の連続する閉じ括弧 ']' をカウント（出力前にインデントを下げる分）
+        int leading_closes = 0;
+        for (int i = content_start; i < content_end; i++) {
+            if (normalized[i] == ']') {
+                leading_closes++;
+            } else if (normalized[i] == ' ' || normalized[i] == '\t') {
+                continue;
+            } else {
+                break;
+            }
+        }
+
+        indent_level -= leading_closes;
+        if (indent_level < 0) indent_level = 0;
+
+        // インデント出力
         for (int i = 0; i < indent_level * 4; i++) {
             out[w++] = ' ';
         }
-
         for (int i = content_start; i < content_end; i++) {
             out[w++] = normalized[i];
         }
         out[w++] = '\n';
 
-        if (normalized[content_end - 1] == ':') {
+        // 行内の '[' と ']' を文字列・コメントを除外してカウント
+        int opens = 0;
+        int closes = 0;
+        bool in_str = false;
+        int code_end = content_end;
+
+        for (int i = content_start; i < content_end; i++) {
+            if (!in_str && normalized[i] == '/' && i + 1 < content_end && normalized[i + 1] == '/') {
+                code_end = i;
+                break;
+            }
+            if (normalized[i] == '\\' && in_str && i + 1 < content_end) {
+                i++;
+                continue;
+            }
+            if (normalized[i] == '"') {
+                in_str = !in_str;
+                continue;
+            }
+            if (!in_str) {
+                if (normalized[i] == '[') opens++;
+                else if (normalized[i] == ']') closes++;
+            }
+        }
+
+        // クラスヘッダの ':' で1段下げる
+        while (code_end > content_start && (normalized[code_end - 1] == ' ' || normalized[code_end - 1] == '\t')) {
+            code_end--;
+        }
+        if (is_class_header && code_end > content_start && normalized[code_end - 1] == ':') {
             indent_level++;
         }
 
-        for (int i = content_end - 1; i >= content_start && i >= content_end - 6; i--) {
-            if (normalized[i] == '[' || strncmp(&normalized[i], "『", 3) == 0) {
-                indent_level++;
-                break;
-            }
-        }
+        // 行頭で既に引いた leading_closes を差し引いたネット増減を次行へ反映
+        indent_level += (opens - (closes - leading_closes));
+        if (indent_level < 0) indent_level = 0;
     }
 
     out[w] = '\0';

@@ -58,6 +58,8 @@ static TokenDictEntry token_dict[TOKEN_COUNT] = {
     [STR_EXPR_OPEN]     = {"STR_EXPR_OPEN",     "string expression open",    NULL},
     [STR_EXPR_CLOSE]    = {"STR_EXPR_CLOSE",    "string expression close",   NULL},
     [STR_TEXT]          = {"STR_TEXT",          "string text",               NULL},
+    [STR_FORMAT_COLON]  = {"STR_FORMAT_COLON",  "string format colon",       NULL},
+    [STR_FORMAT_SPEC]   = {"STR_FORMAT_SPEC",   "string format specifier",   NULL}
 };
 
 static char loaded_token_lang[32] = {0};

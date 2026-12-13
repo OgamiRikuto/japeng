@@ -10,16 +10,19 @@ class Integer based Object:
     toString: Function = [ ret String; ];
     toFloat: Function = [ ret Float; ];
     toDecimal: Function = [ ret Decimal; ];
+    format: Function = [ arg spec: String; ret String; ];
 
 class Float based Object:
     toString: Function = [ ret String; ];
     toInteger: Function = [ ret Integer; ];
     toDecimal: Function = [ ret Decimal; ];
+    format: Function = [ arg spec: String; ret String; ];
 
 class Decimal based Object:
     toString: Function = [ ret String; ];
     toInteger: Function = [ ret Integer; ];
     toFloat: Function = [ ret Float; ];
+    format: Function = [ arg spec: String; ret String; ];
 
 class String based Object:
     get: Function = [ arg n: Integer; ret String; ];
@@ -30,6 +33,7 @@ class String based Object:
     toInteger: Function = [ ret Integer; ];
     toFloat: Function = [ ret Float; ];
     toDecimal: Function = [ ret Decimal; ];
+    format: Function = [ arg spec: String; ret String; ];
 
 class Boolean based Object:
     toString: Function = [ ret String; ];
