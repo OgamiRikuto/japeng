@@ -5,8 +5,6 @@
 #include "gc_slab.h"
 #include "vm_class.h"
 
-#define TEMP_ROOTS_MAX 16
-
 typedef struct {
     Slot**         chunks;           // 32Bスロット配列のチャンク一覧
     size_t         chunk_count;      // 現在のチャンク数
@@ -26,8 +24,9 @@ typedef struct {
     int            remembered_count;
     int            remembered_capacity;
 
-    ObjHeader*     temp_roots[TEMP_ROOTS_MAX];
+    ObjHeader**     temp_roots;
     int            temp_root_count;
+    int            temp_root_capacity;
     void*          owner_vm;
 
     size_t         next_gc;          // 次のGC発火ライン (スロット数)
@@ -67,11 +66,16 @@ static inline bool is_in_dynamic_heap(const GCHeap* heap, const void* ptr) {
     return false;
 }
 
+void gc_temp_roots_grow(GCHeap* heap);
+
 static inline void gc_push_temp_root(GCHeap* heap, void* ptr) {
-    if (ptr != NULL && heap->temp_root_count < TEMP_ROOTS_MAX) {
-        heap->temp_roots[heap->temp_root_count++] = (ObjHeader*)ptr;
+    if (ptr == NULL) return;
+    if (heap->temp_root_count >= heap->temp_root_capacity) {
+        gc_temp_roots_grow(heap);
     }
+    heap->temp_roots[heap->temp_root_count++] = (ObjHeader*)ptr;
 }
+
 static inline void gc_pop_temp_root(GCHeap* heap) {
     if (heap->temp_root_count > 0) {
         heap->temp_root_count--;

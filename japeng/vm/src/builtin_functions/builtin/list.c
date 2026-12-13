@@ -1,4 +1,5 @@
 #include "vm.h"
+#include "vm_calc.h"
 #include "builtins.h"
 #include "common.h"
 #include <stdio.h>
@@ -72,7 +73,7 @@ static bool native_list_set(VM* vm, uint8_t arg_count)
     }
 
     list->elements[index] = val;
-    gc_write_barrier(&vm->heap, list, val); // ★ ライトバリア発動
+    gc_write_barrier(&vm->heap, list, val);
     push(vm, val);
     return true;
 }
@@ -83,6 +84,29 @@ static bool native_list_length(VM* vm, uint8_t arg_count)
     ObjList* list = (ObjList*)as_obj(receiver);
 
     push(vm, make_int(list->size));
+    return true;
+}
+
+static bool native_list_index_of(VM* vm, uint8_t arg_count)
+{
+    if (arg_count != 1) {
+        error_runtime(ERR_WRONG_ARG_COUNT, 1, arg_count);
+        return false;
+    }
+
+    Value target   = pop(vm);
+    Value receiver = pop(vm);
+    ObjList* list  = (ObjList*)as_obj(receiver);
+
+    int32_t found_idx = -1;
+    for (uint32_t i = 0; i < list->size; i++) {
+        if (calc_compare(list->elements[i], target) == 0) {
+            found_idx = (int32_t)i;
+            break;
+        }
+    }
+
+    push(vm, make_int(found_idx));
     return true;
 }
 
@@ -202,6 +226,7 @@ void setup_list(VM* vm)
     vm_define_native(vm->class_list, "get",    native_list_get);
     vm_define_native(vm->class_list, "set",    native_list_set);
     vm_define_native(vm->class_list, "length", native_list_length);
+    vm_define_native(vm->class_list, "indexOf", native_list_index_of);
     vm_define_native(vm->class_list, "swap",   native_list_swap);
     vm_define_native(vm->class_list, "map",    native_list_map);
     vm_define_native(vm->class_list, "toString", native_list_toString);

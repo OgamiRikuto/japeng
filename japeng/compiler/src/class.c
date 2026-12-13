@@ -144,12 +144,14 @@ void print_class(ClassDef* klass)
 
 #endif
 TypeInfo* new_type_info(Symbol* name, int type_arg_count) {
-    TypeInfo* t = (TypeInfo*)malloc(sizeof(TypeInfo) + sizeof(TypeInfo*) * type_arg_count);
+    TypeInfo* t = (TypeInfo*)calloc(1, sizeof(TypeInfo) + sizeof(TypeInfo*) * type_arg_count);
     t->name = name;
     t->canonical_id = NULL;
     t->type_arg_count = type_arg_count;
     t->param_count = 0;
     t->min_param_count = 0;
+    t->func_type_param_count = 0;
+    for (int i = 0; i < 8; i++) t->func_type_params[i] = NULL;
     for (int i = 0; i < 16; i++) t->default_values[i] = make_nil();
     for (int i = 0; i < type_arg_count; i++) t->type_args[i] = NULL;
     return t;
@@ -159,11 +161,14 @@ TypeInfo* new_func_type_info(int param_count, TypeInfo** params, int ret_count, 
 {
     int actual_ret_count = (ret_count > 0) ? ret_count : 1;
     int total_types = param_count + actual_ret_count;
-    TypeInfo* t = (TypeInfo*)malloc(sizeof(TypeInfo) + sizeof(TypeInfo*) * total_types);
+    TypeInfo* t = (TypeInfo*)calloc(1, sizeof(TypeInfo) + sizeof(TypeInfo*) * total_types);
     t->name = sym_Function;
+    t->canonical_id = NULL;
     t->type_arg_count = total_types;
     t->param_count = param_count;
     t->min_param_count = param_count;
+    t->func_type_param_count = 0;
+    for (int i = 0; i < 8; i++) t->func_type_params[i] = NULL;
     for (int i = 0; i < 16; i++) t->default_values[i] = make_nil();
 
     // 引数型をセット

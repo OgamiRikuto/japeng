@@ -2,6 +2,7 @@
 #include "gc_heap.h"
 #include "gc_debug.h"
 #include "vm_class.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -78,7 +79,9 @@ void gc_heap_init(GCHeap* heap, size_t slot_capacity) {
     heap->remembered_set = NULL;
     heap->remembered_count = 0;
     heap->remembered_capacity = 0;
+    heap->temp_roots = NULL;
     heap->temp_root_count = 0;
+    heap->temp_root_capacity = 0;
     heap->owner_vm = NULL;
     heap->gc_enabled = true;
     heap->in_gc = false;
@@ -97,6 +100,7 @@ void gc_heap_destroy(GCHeap* heap) {
     free(heap->free_stack);
     free(heap->young_slots);
     free(heap->remembered_set);
+    free(heap->temp_roots);
 }
 
 Slot* gc_alloc_slot(GCHeap* heap, ObjType type) {
@@ -229,15 +233,13 @@ ObjString* gc_new_string(GCHeap* heap, const char* chars, size_t length) {
     Slot* slot = gc_alloc_slot(heap, OBJ_STRING);
     if (!slot) return NULL;
     ObjString* str = &slot->string;
-    str->length = (uint8_t)length;
+    str->length = (uint32_t)length;
     str->hash = 0;
 
     if (length <= SSO_MAX_LEN) {
-        str->is_inline = true;
         memcpy(str->as.inline_chars, chars, length);
         str->as.inline_chars[length] = '\0';
     } else {
-        str->is_inline = false;
         str->as.heap.capacity = (uint32_t)(length + 1);
         str->as.heap.ptr = (char*)slab_alloc(&heap->slab, str->as.heap.capacity);
         memcpy(str->as.heap.ptr, chars, length);
@@ -317,4 +319,17 @@ ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
     dec->scale = (scale < 0) ? 0 : scale;
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)dec);
     return dec;
+}
+
+void gc_temp_roots_grow(GCHeap* heap) {
+    int new_cap = (heap->temp_root_capacity == 0) ? 64 : heap->temp_root_capacity * 2;
+    ObjHeader** new_roots = (ObjHeader**)realloc(
+        heap->temp_roots, sizeof(ObjHeader*) * (size_t)new_cap
+    );
+    if (!new_roots) {
+        fprintf(stderr, "Fatal: out of memory growing GC temp_roots.\n");
+        abort();
+    }
+    heap->temp_roots = new_roots;
+    heap->temp_root_capacity = new_cap;
 }

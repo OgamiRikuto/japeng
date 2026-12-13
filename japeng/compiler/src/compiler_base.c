@@ -323,7 +323,9 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                                       vars[i]->identifier.name->chars,
                                       type_to_string(declared_type));
                     }
-                    if (exprs[i]->kind == AST_BLOCK) {
+                    if (exprs[i]->kind == AST_BLOCK ||
+                        (declared_type->name == sym_Function && declared_type->type_arg_count == 0 &&
+                         actual_type != NULL && actual_type->name == sym_Function && actual_type->type_arg_count > 0)) {
                         var_type = actual_type;
                     }
                 }
@@ -521,7 +523,7 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         ASTNode* decl = node->send.receiver;
         Symbol* var_name  = decl->var_decl.identifier->identifier.name;
 
-        // ★ 関数ジェネリクス定義: id<T>: Function = [ arg x: T; ret T; return x; ];
+        // 関数ジェネリクス定義: id<T>: Function = [ arg x: T; ret T; return x; ];
         if (decl->var_decl.type_params != NULL &&
             node->send.args != NULL && node->send.args->kind == AST_BLOCK) {
 
@@ -651,7 +653,9 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                 }
             }
 
-            if (node->send.args != NULL && node->send.args->kind == AST_BLOCK) {
+            if ((node->send.args != NULL && node->send.args->kind == AST_BLOCK) ||
+                (declared_type->name == sym_Function && declared_type->type_arg_count == 0 &&
+                 actual_type != NULL && actual_type->name == sym_Function && actual_type->type_arg_count > 0)) {
                 declared_type = actual_type;
             }
 

@@ -24,6 +24,7 @@
 追加: push
 変更: set
 入れ替え: swap
+位置検索: indexOf
 マップ: map
 文字列化: toString
 整数化: toInteger

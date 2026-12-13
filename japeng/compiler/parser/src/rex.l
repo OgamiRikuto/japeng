@@ -104,6 +104,10 @@ static Symbol* resolve_and_intern(const char* text) {
     yylval.symbol = intern_string("\t", 1);
     return STR_TEXT;
 }
+<IN_STR>\\r {
+    yylval.symbol = intern_string("\r", 1);
+    return STR_TEXT;
+}
 
 	/* 式の中の閉じ波括弧 } で文字列モードに復帰 */
 "}" {

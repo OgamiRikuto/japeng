@@ -20,6 +20,7 @@
 分岐: switch
 場合: case
 その他: default
+走査: each
 各々: each
 ウィズ: with
 導入: import

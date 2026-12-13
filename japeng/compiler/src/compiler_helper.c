@@ -256,6 +256,8 @@ Symbol* get_type_name(Compiler* c, ASTNode* type_node)
         name = type_node->identifier.name;
     } else if (type_node->kind == AST_CLASS && type_node->klass.classname != NULL) {
         name = type_node->klass.classname->identifier.name;
+    } else if (type_node->kind == AST_FUNC_TYPE) {
+        return sym_Function;
     }
     return resolve_name_alias(c, name);
 }

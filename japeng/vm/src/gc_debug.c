@@ -57,7 +57,7 @@ static void find_owner_label(VM* vm, const void* target_ptr, char* buf, size_t b
 static bool get_slot_external_buffer(const Slot* s, const void** out_ptr, size_t* out_bytes) {
     switch (s->header.type) {
         case OBJ_STRING:
-            if (!s->string.is_inline && s->string.as.heap.ptr != NULL) {
+            if (s->string.length > SSO_MAX_LEN && s->string.as.heap.ptr != NULL) {
                 *out_ptr   = s->string.as.heap.ptr;
                 *out_bytes = s->string.as.heap.capacity;
                 return true;
@@ -117,7 +117,7 @@ static void format_heap_content(const Slot* s, char* buf, size_t size) {
             break;
         }
         case OBJ_STRING:
-            if (s->string.is_inline) {
+            if (s->string.length <= SSO_MAX_LEN) {
                 snprintf(buf, size, "<sso:\"%s\">", s->string.as.inline_chars);
             } else {
                 snprintf(buf, size, "<str* len:%u>", s->string.length);

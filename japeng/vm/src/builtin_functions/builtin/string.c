@@ -4,8 +4,10 @@
 #include "vm_bigint.h"
 #include "gc_layout.h"
 #include "gc_heap.h"
+#include "vm_decimal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <ctype.h>
@@ -117,6 +119,7 @@ static bool native_string_split(VM* vm, uint8_t arg_count)
     if (delim->length == 0) {
         list_append(vm, list, receiver);
         push(vm, make_obj((Obj*)list));
+        gc_pop_temp_root(&vm->heap);
         return true;
     }
 
@@ -138,6 +141,7 @@ static bool native_string_split(VM* vm, uint8_t arg_count)
     list_append(vm, list, make_obj((Obj*)last_part));
 
     push(vm, make_obj((Obj*)list));
+    gc_pop_temp_root(&vm->heap);
     return true;
 }
 
@@ -231,6 +235,177 @@ static bool native_string_toInteger(VM* vm, uint8_t arg_count) {
     return true;
 }
 
+static bool is_valid_number_str(const char* s, size_t len)
+{
+    size_t i = 0;
+    if (i < len && (s[i] == '+' || s[i] == '-')) i++;
+
+    size_t int_digits = 0;
+    while (i < len && s[i] >= '0' && s[i] <= '9') { int_digits++; i++; }
+
+    size_t frac_digits = 0;
+    if (i < len && s[i] == '.') {
+        i++;
+        while (i < len && s[i] >= '0' && s[i] <= '9') { frac_digits++; i++; }
+    }
+    if (int_digits + frac_digits == 0) return false;
+
+    if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < len && (s[i] == '+' || s[i] == '-')) i++;
+        size_t exp_digits = 0;
+        while (i < len && s[i] >= '0' && s[i] <= '9') { exp_digits++; i++; }
+        if (exp_digits == 0) return false;
+    }
+    return (i == len);
+}
+
+static bool native_string_toFloat(VM* vm, uint8_t arg_count)
+{
+    if (arg_count != 0) {
+        error_runtime(ERR_WRONG_ARG_COUNT, 0, arg_count);
+        return false;
+    }
+
+    Value receiver = pop(vm);
+    ObjString* string = (ObjString*)as_obj(receiver);
+    const char* str = string_chars(string);
+    size_t start = 0, end = string->length;
+
+    while (start < end && isspace((unsigned char)str[start])) start++;
+    while (end > start && isspace((unsigned char)str[end - 1])) end--;
+
+    if (start == end) {
+        error_runtime(ERR_NON_NUMERIC_OPERATION, "toFloat", "Empty String");
+        return false;
+    }
+
+    size_t sub_len = end - start;
+    if (!is_valid_number_str(str + start, sub_len)) {
+        error_runtime(ERR_NON_NUMERIC_OPERATION, "toFloat", "Invalid Float");
+        return false;
+    }
+
+    char stack_buf[128];
+    char* buf = (sub_len < sizeof(stack_buf)) ? stack_buf : (char*)malloc(sub_len + 1);
+    memcpy(buf, str + start, sub_len);
+    buf[sub_len] = '\0';
+
+    double d = strtod(buf, NULL);
+    if (buf != stack_buf) free(buf);
+
+    push(vm, make_float(d));
+    return true;
+}
+
+static bool native_string_toDecimal(VM* vm, uint8_t arg_count)
+{
+    if (arg_count != 0) {
+        error_runtime(ERR_WRONG_ARG_COUNT, 0, arg_count);
+        return false;
+    }
+
+    Value receiver = pop(vm);
+    ObjString* string = (ObjString*)as_obj(receiver);
+    const char* str = string_chars(string);
+    size_t start = 0, end = string->length;
+
+    while (start < end && isspace((unsigned char)str[start])) start++;
+    while (end > start && isspace((unsigned char)str[end - 1])) end--;
+
+    if (start == end) {
+        error_runtime(ERR_NON_NUMERIC_OPERATION, "toDecimal", "Empty String");
+        return false;
+    }
+
+    const char* s = str + start;
+    size_t sub_len = end - start;
+    if (!is_valid_number_str(s, sub_len)) {
+        error_runtime(ERR_NON_NUMERIC_OPERATION, "toDecimal", "Invalid Decimal");
+        return false;
+    }
+
+    // 符号・仮数部・指数部を分解して通常表記へ正規化
+    size_t i = 0;
+    bool neg = false;
+    if (s[i] == '-') { neg = true; i++; }
+    else if (s[i] == '+') { i++; }
+
+    size_t e_idx = sub_len;
+    for (size_t k = i; k < sub_len; k++) {
+        if (s[k] == 'e' || s[k] == 'E') { e_idx = k; break; }
+    }
+
+    long exp = 0;
+    if (e_idx < sub_len) {
+        char exp_buf[32];
+        size_t elen = sub_len - (e_idx + 1);
+        if (elen >= sizeof(exp_buf)) {
+            error_runtime(ERR_FLOAT_OVERFLOW, "Decimal exponent too large");
+            return false;
+        }
+        memcpy(exp_buf, s + e_idx + 1, elen);
+        exp_buf[elen] = '\0';
+        exp = strtol(exp_buf, NULL, 10);
+        if (exp > 10000 || exp < -10000) {
+            error_runtime(ERR_FLOAT_OVERFLOW, "Decimal exponent out of range");
+            return false;
+        }
+    }
+
+    char* digits = (char*)malloc(e_idx - i + 1);
+    size_t dlen = 0;
+    long frac_digits = 0;
+    bool after_dot = false;
+    for (size_t k = i; k < e_idx; k++) {
+        if (s[k] == '.') {
+            after_dot = true;
+        } else {
+            digits[dlen++] = s[k];
+            if (after_dot) frac_digits++;
+        }
+    }
+
+    long total_exp = exp - frac_digits;
+    size_t abs_exp = (total_exp >= 0) ? (size_t)total_exp : (size_t)(-total_exp);
+    char* plain = (char*)malloc(dlen + abs_exp + 4);
+    size_t pos = 0;
+    if (neg) plain[pos++] = '-';
+
+    if (total_exp >= 0) {
+        memcpy(plain + pos, digits, dlen);
+        pos += dlen;
+        memset(plain + pos, '0', (size_t)total_exp);
+        pos += (size_t)total_exp;
+    } else {
+        size_t scale = (size_t)(-total_exp);
+        if (dlen > scale) {
+            size_t int_part = dlen - scale;
+            memcpy(plain + pos, digits, int_part);
+            pos += int_part;
+            plain[pos++] = '.';
+            memcpy(plain + pos, digits + int_part, scale);
+            pos += scale;
+        } else {
+            plain[pos++] = '0';
+            plain[pos++] = '.';
+            size_t zeros = scale - dlen;
+            memset(plain + pos, '0', zeros);
+            pos += zeros;
+            memcpy(plain + pos, digits, dlen);
+            pos += dlen;
+        }
+    }
+    plain[pos] = '\0';
+
+    ObjDecimal* dec = vm_new_decimal_from_string(&vm->heap, plain, pos);
+    free(digits);
+    free(plain);
+
+    push(vm, make_obj((Obj*)dec));
+    return true;
+}
+
 void setup_string(VM* vm)
 {
     vm->class_string = vm_new_class(sym_String, vm->class_object);
@@ -242,6 +417,8 @@ void setup_string(VM* vm)
     vm_define_native(vm->class_string, "trim",   native_string_trim);
     vm_define_native(vm->class_string, "toString", native_string_toString);
     vm_define_native(vm->class_string, "toInteger", native_string_toInteger);
+    vm_define_native(vm->class_string, "toFloat",   native_string_toFloat);
+    vm_define_native(vm->class_string, "toDecimal", native_string_toDecimal);
 
     table_set(vm->globals, sym_String, make_obj((Obj*)vm->class_string));
 }

@@ -81,7 +81,7 @@ void compile_statement_node(Compiler* c, ASTNode* node)
         // 通常のメッセージ送信（式文: 10 println; など）のみ戻り値を破棄
         emit_inst(c, OP_POP, 0);
     }
-
+#ifndef __EMSCRIPTEN__
     int expected_increase = c->local_count - locals_before;
     int actual_increase = c->stack_depth - depth_before;
 
@@ -91,8 +91,9 @@ void compile_statement_node(Compiler* c, ASTNode* node)
                 node->loc.filename ? node->loc.filename : "unknown",
                 node->loc.line, expected_increase, actual_increase,
                 depth_before, c->stack_depth);
-        // assert(actual_increase == expected_increase && "文の実行後にスタックのリークまたは過剰POPが発生しました！");
+        assert(actual_increase == expected_increase && "文の実行後にスタックのリークまたは過剰POPが発生しました！");
     }
+#endif
 }       
 
 

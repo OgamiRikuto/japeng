@@ -8,29 +8,29 @@
 // =============================================================================
 
 // 64bit 整数の高速バイナリ GCD (Stein's Algorithm)
-int64_t gcd_i64(int64_t a, int64_t b) 
-{
-    if (a == 0) return (b >= 0) ? b : -b;
-    if (b == 0) return (a >= 0) ? a : -a;
+// int64_t gcd_i64(int64_t a, int64_t b) 
+// {
+//     if (a == 0) return (b >= 0) ? b : -b;
+//     if (b == 0) return (a >= 0) ? a : -a;
 
-    uint64_t ua = (a == INT64_MIN) ? (uint64_t)INT64_MAX + 1 : (uint64_t)(a < 0 ? -a : a);
-    uint64_t ub = (b == INT64_MIN) ? (uint64_t)INT64_MAX + 1 : (uint64_t)(b < 0 ? -b : b);
+//     uint64_t ua = (a == INT64_MIN) ? (uint64_t)INT64_MAX + 1 : (uint64_t)(a < 0 ? -a : a);
+//     uint64_t ub = (b == INT64_MIN) ? (uint64_t)INT64_MAX + 1 : (uint64_t)(b < 0 ? -b : b);
 
-    int shift = __builtin_ctzll(ua | ub);
-    ua >>= __builtin_ctzll(ua);
+//     int shift = __builtin_ctzll(ua | ub);
+//     ua >>= __builtin_ctzll(ua);
 
-    do {
-        ub >>= __builtin_ctzll(ub);
-        if (ua > ub) {
-            uint64_t temp = ua;
-            ua = ub;
-            ub = temp;
-        }
-        ub -= ua;
-    } while (ub != 0);
+//     do {
+//         ub >>= __builtin_ctzll(ub);
+//         if (ua > ub) {
+//             uint64_t temp = ua;
+//             ua = ub;
+//             ub = temp;
+//         }
+//         ub -= ua;
+//     } while (ub != 0);
 
-    return (int64_t)(ua << shift);
-}
+//     return (int64_t)(ua << shift);
+// }
 
 // BigInteger 同士のユークリッド互除法 GCD
 BigInteger* dec_gcd(BigInteger* a, BigInteger* b) 

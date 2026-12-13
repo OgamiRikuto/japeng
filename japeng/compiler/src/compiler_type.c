@@ -568,6 +568,20 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         return new_type_info(sym_Error, 0);
     }
 
+    if (is_type_parameter(c, rec_type->name)) {
+        ASTNode* args[16];
+        int actual_argc = 0;
+        collect_args(send_node->send.args, args, &actual_argc, 16);
+
+        for (int i = 0; i < actual_argc; i++) {
+            compile_expression(c, args[i]);
+        }
+
+        uint32_t sym_idx = add_constant(c->chunk, make_obj((Obj*)msg));
+        emit_inst(c, OP_SEND, make_call_operand((uint8_t)actual_argc, (uint16_t)sym_idx));
+        return new_type_info(sym_Auto, 0);
+    }
+
     // 1. クラスの取得
     ClassDef* klass = resolve_class_from_type(c, rec_type);
     if (klass == NULL) {
@@ -932,7 +946,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                         arg_types[i] = compile_expression(c, args[i]);
                     }
 
-                    // ★ 関数ジェネリクスの型引数解決（明示指定または実引数からの型推論）
+                    // 関数ジェネリクスの型引数解決（明示指定または実引数からの型推論
                     TypeInfo* concrete_fn_type = fn_type;
                     if (fn_type != NULL && fn_type->func_type_param_count > 0) {
                         TypeEnv env;
@@ -1122,6 +1136,16 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 if (lhs == NULL || rhs == NULL || lhs->name == sym_Error || rhs->name == sym_Error) {
                     return new_type_info(sym_Error, 0);
                 }
+                
+                if (is_type_parameter(c, lhs->name) || is_type_parameter(c, rhs->name)) {
+                    if (!type_equals(lhs, rhs)) {
+                        error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
+                        return new_type_info(sym_Error, 0);
+                    }
+                    uint32_t sym_idx = add_constant(c->chunk, make_obj((Obj*)msg));
+                    emit_inst(c, OP_SEND, make_call_operand(1, (uint16_t)sym_idx));
+                    return lhs;
+                }
 
                 // 文字列の結合 (+)
                 if (is_string_type(lhs->name)) {
@@ -1181,7 +1205,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     }
                 }
 
-                // ★ 自作クラス (Fraction 等) の演算子オーバーロード
+                // 自作クラス (Fraction 等) の演算子オーバーロード
                 ClassDef* klass = resolve_class_from_type(c, lhs);
                 if (klass == NULL) {
                     error_compile(node, ERR_CLASS_NOT_REGISTERED, lhs->name->chars);
@@ -1222,6 +1246,16 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
 
                 if (lhs == NULL || rhs == NULL || lhs->name == sym_Error || rhs->name == sym_Error) {
                     return new_type_info(sym_Error, 0);
+                }
+
+                if (is_type_parameter(c, lhs->name) || is_type_parameter(c, rhs->name)) {
+                    if (!type_equals(lhs, rhs)) {
+                        error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
+                        return new_type_info(sym_Error, 0);
+                    }
+                    uint32_t sym_idx = add_constant(c->chunk, make_obj((Obj*)msg));
+                    emit_inst(c, OP_SEND, make_call_operand(1, (uint16_t)sym_idx));
+                    return new_type_info(sym_Boolean, 0);
                 }
 
                 bool is_equality = (msg == sym_equal || msg == sym_nequal);
@@ -1276,7 +1310,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     return new_type_info(sym_Boolean, 0);
                 }
 
-                // ★ 自作クラスの比較演算子オーバーロード
+                // 自作クラスの比較演算子オーバーロード
                 ClassDef* klass = resolve_class_from_type(c, lhs);
                 if (klass == NULL) {
                     error_compile(node, ERR_CLASS_NOT_REGISTERED, lhs->name->chars);
@@ -1312,7 +1346,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 return compile_assignment(c, node);
             }
 
-            // ★ インスタンスメソッド呼び出し (レシーバを push してから型解決へ)
+            // インスタンスメソッド呼び出し (レシーバを push してから型解決へ)
             TypeInfo* rec_type = compile_expression(c, node->send.receiver);
             return resolve_method_call_type(c, node, rec_type);
         }

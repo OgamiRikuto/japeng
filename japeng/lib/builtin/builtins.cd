@@ -8,12 +8,18 @@ class Integer based Object:
     pow: Function = [ arg n: Integer; ret Integer; ];
     gcd: Function = [ arg other: Integer; ret Integer; ];
     toString: Function = [ ret String; ];
+    toFloat: Function = [ ret Float; ];
+    toDecimal: Function = [ ret Decimal; ];
 
 class Float based Object:
     toString: Function = [ ret String; ];
+    toInteger: Function = [ ret Integer; ];
+    toDecimal: Function = [ ret Decimal; ];
 
 class Decimal based Object:
     toString: Function = [ ret String; ];
+    toInteger: Function = [ ret Integer; ];
+    toFloat: Function = [ ret Float; ];
 
 class String based Object:
     get: Function = [ arg n: Integer; ret String; ];
@@ -22,6 +28,8 @@ class String based Object:
     trim: Function = [ ret String; ];
     toString: Function = [ ret String; ];
     toInteger: Function = [ ret Integer; ];
+    toFloat: Function = [ ret Float; ];
+    toDecimal: Function = [ ret Decimal; ];
 
 class Boolean based Object:
     toString: Function = [ ret String; ];
@@ -32,6 +40,7 @@ class List<Type> based Object:
     get: Function = [ arg index: Integer; ret Type; ];
     set: Function = [ arg index: Integer, val: Type; ];
     length: Function = [ ret Integer; ];
+    indexOf: Function = [arg target: Type; ret Integer; ];
     swap: Function = [ arg index1:Integer, index2: Integer; ];
     map<RetType>: Function = [ arg lambda: Function(Type; RetType); ret List<RetType>; ];
     toString: Function = [ ret String; ];

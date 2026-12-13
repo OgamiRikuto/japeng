@@ -41,9 +41,7 @@ typedef struct {
 
 typedef struct {
     ObjHeader header;     // 8B
-    bool      is_inline;  // 1B (SSOフラグ)
-    uint8_t   length;     // 1B (文字長)
-    uint16_t  padding;    // 2B
+    uint32_t   length;     // 4B (文字長)
     uint32_t hash;        // 4B
     union {
         char inline_chars[SSO_MAX_LEN + 1]; // 22B
@@ -56,7 +54,7 @@ typedef struct {
 } ObjString;
 
 static inline const char* string_chars(const ObjString* str) {
-    return str->is_inline ? str->as.inline_chars : str->as.heap.ptr;
+    return (str->length <= SSO_MAX_LEN) ? str->as.inline_chars : str->as.heap.ptr;
 }
 
 // ③ リスト: 要素バッファは外部Slab/malloc (32B)

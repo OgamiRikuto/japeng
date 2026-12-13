@@ -167,7 +167,7 @@ static void free_external_buffer(GCHeap* heap, Slot* slot) {
     switch (obj->type) {
         case OBJ_STRING: {
             ObjString* str = (ObjString*)slot;
-            if (!str->is_inline && str->as.heap.ptr != NULL) {
+            if (str->length > SSO_MAX_LEN && str->as.heap.ptr != NULL) {
                 slab_free(&heap->slab, str->as.heap.ptr, str->as.heap.capacity);
                 str->as.heap.ptr = NULL;
             }

@@ -205,11 +205,9 @@ ObjString* new_static_string(const char* chars, size_t length) {
     str->length = (uint32_t)length;
 
     if (length <= SSO_MAX_LEN) {
-        str->is_inline = true;
         if (length > 0) memcpy(str->as.inline_chars, chars, length);
         str->as.inline_chars[length] = '\0';
     } else {
-        str->is_inline = false;
         str->as.heap.capacity = (uint32_t)(length + 1);
         str->as.heap.ptr = (char*)malloc(str->as.heap.capacity);
         memcpy(str->as.heap.ptr, chars, length);
@@ -231,7 +229,7 @@ void vm_free_static_value(Value val)
     switch (obj->type) {
         case OBJ_STRING: {
             ObjString* str = (ObjString*)obj;
-            if (!str->is_inline && str->as.heap.ptr != NULL) {
+            if (str->length > SSO_MAX_LEN && str->as.heap.ptr != NULL) {
                 free(str->as.heap.ptr);
             }
             free(str);

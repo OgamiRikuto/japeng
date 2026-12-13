@@ -480,6 +480,220 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 }
                 break;
             }
+            case OP_SEND: {
+                uint8_t argc = get_send_args(instruction);
+                uint16_t sym_idx = get_send_index(instruction);
+
+                Value sym_val = frame->chunk->constants[sym_idx];
+                Symbol* msg = NULL;
+                if (is_obj(sym_val)) {
+                    Obj* obj = as_obj(sym_val);
+                    if (obj->type == OBJ_STRING) {
+                        ObjString* str = (ObjString*)obj;
+                        msg = intern_string(string_chars(str), str->length);
+                    } else {
+                        msg = (Symbol*)obj;
+                    }
+                }
+
+                Value receiver = peek(vm, argc);
+                if (is_nil(receiver)) {
+                    error_runtime(ERR_NULL_REFERENCE, msg ? msg->chars : "send");
+                    return INTERPRET_RUNTIME_ERROR;
+                }
+
+                // 1. 組み込み型の二項演算ディスパッチ (argc == 1)
+                if (argc == 1 && msg != NULL) {
+                    Value rhs = peek(vm, 0);
+
+                    // 1-A. Integer (SmallInteger / BigInteger)
+                    if (is_int(receiver) || is_obj_type(receiver, OBJ_BIGINTEGER)) {
+                        if (msg == sym_plus || msg == sym_minus || msg == sym_multi ||
+                            msg == sym_div  || msg == sym_rem) {
+                            Value b = pop(vm);
+                            Value a = pop(vm);
+                            if (is_int(a) && is_int(b)) {
+                                int32_t ia = as_int(a), ib = as_int(b), res;
+                                if (msg == sym_plus) {
+                                    if (!__builtin_add_overflow(ia, ib, &res)) { push(vm, make_int(res)); break; }
+                                    push(vm, make_obj((Obj*)vm_bi_from_i64(&vm->heap, (int64_t)ia + (int64_t)ib)));
+                                    break;
+                                } else if (msg == sym_minus) {
+                                    if (!__builtin_sub_overflow(ia, ib, &res)) { push(vm, make_int(res)); break; }
+                                    push(vm, make_obj((Obj*)vm_bi_from_i64(&vm->heap, (int64_t)ia - (int64_t)ib)));
+                                    break;
+                                } else if (msg == sym_multi) {
+                                    if (!__builtin_mul_overflow(ia, ib, &res)) { push(vm, make_int(res)); break; }
+                                } else if (msg == sym_div) {
+                                    if (ib == 0) { error_runtime(ERR_DIVISION_BY_ZERO); return INTERPRET_RUNTIME_ERROR; }
+                                    if (ia == INT32_MIN && ib == -1) {
+                                        push(vm, make_obj((Obj*)vm_bi_from_i64(&vm->heap, -(int64_t)INT32_MIN)));
+                                        break;
+                                    }
+                                    push(vm, make_int(ia / ib));
+                                    break;
+                                } else if (msg == sym_rem) {
+                                    if (ib == 0) { error_runtime(ERR_DIVISION_BY_ZERO); return INTERPRET_RUNTIME_ERROR; }
+                                    push(vm, make_int(ia % ib));
+                                    break;
+                                }
+                            }
+                            if (msg == sym_plus)       push(vm, calc_add_int_slow(&vm->heap, a, b));
+                            else if (msg == sym_minus) push(vm, calc_sub_int_slow(&vm->heap, a, b));
+                            else if (msg == sym_multi) push(vm, calc_mul_int_slow(&vm->heap, a, b));
+                            else if (msg == sym_div)   push(vm, calc_div_int_slow(&vm->heap, a, b));
+                            else if (msg == sym_rem)   push(vm, calc_rem_int_slow(&vm->heap, a, b));
+                            break;
+                        }
+
+                        if (msg == sym_equal || msg == sym_nequal || msg == sym_less ||
+                            msg == sym_gt    || msg == sym_nless  || msg == sym_ngt) {
+                            Value b = pop(vm);
+                            Value a = pop(vm);
+                            int cmp = (is_int(a) && is_int(b))
+                                      ? ((as_int(a) < as_int(b)) ? -1 : (as_int(a) > as_int(b) ? 1 : 0))
+                                      : calc_compare_int_slow(a, b);
+                            if (msg == sym_equal)       push(vm, make_bool(cmp == 0));
+                            else if (msg == sym_nequal) push(vm, make_bool(cmp != 0));
+                            else if (msg == sym_less)   push(vm, make_bool(cmp < 0));
+                            else if (msg == sym_gt)     push(vm, make_bool(cmp > 0));
+                            else if (msg == sym_nless)  push(vm, make_bool(cmp >= 0));
+                            else if (msg == sym_ngt)    push(vm, make_bool(cmp <= 0));
+                            break;
+                        }
+                    }
+
+                    // 1-B. Float
+                    if (is_float(receiver) && is_float(rhs)) {
+                        if (msg == sym_plus || msg == sym_minus || msg == sym_multi || msg == sym_div) {
+                            double b = as_float(pop(vm));
+                            double a = as_float(pop(vm));
+                            if (msg == sym_plus)       push(vm, make_float(a + b));
+                            else if (msg == sym_minus) push(vm, make_float(a - b));
+                            else if (msg == sym_multi) push(vm, make_float(a * b));
+                            else if (msg == sym_div)   push(vm, make_float(a / b));
+                            break;
+                        }
+                        if (msg == sym_equal || msg == sym_nequal || msg == sym_less ||
+                            msg == sym_gt    || msg == sym_nless  || msg == sym_ngt) {
+                            Value b = pop(vm);
+                            Value a = pop(vm);
+                            int cmp = calc_compare(a, b);
+                            if (msg == sym_equal)       push(vm, make_bool(cmp == 0));
+                            else if (msg == sym_nequal) push(vm, make_bool(cmp != 0));
+                            else if (msg == sym_less)   push(vm, make_bool(cmp < 0));
+                            else if (msg == sym_gt)     push(vm, make_bool(cmp > 0));
+                            else if (msg == sym_nless)  push(vm, make_bool(cmp >= 0));
+                            else if (msg == sym_ngt)    push(vm, make_bool(cmp <= 0));
+                            break;
+                        }
+                    }
+
+                    // 1-C. Decimal
+                    if (is_obj_type(receiver, OBJ_DECIMAL) && is_obj_type(rhs, OBJ_DECIMAL)) {
+                        if (msg == sym_plus || msg == sym_minus || msg == sym_multi || msg == sym_div) {
+                            ObjDecimal* b = as_decimal(pop(vm));
+                            ObjDecimal* a = as_decimal(pop(vm));
+                            if (msg == sym_plus)       push(vm, make_obj((Obj*)vm_dec_add(&vm->heap, a, b)));
+                            else if (msg == sym_minus) push(vm, make_obj((Obj*)vm_dec_sub(&vm->heap, a, b)));
+                            else if (msg == sym_multi) push(vm, make_obj((Obj*)vm_dec_mul(&vm->heap, a, b)));
+                            else if (msg == sym_div)   push(vm, make_obj((Obj*)vm_dec_div(&vm->heap, a, b, 28)));
+                            break;
+                        }
+                        if (msg == sym_equal || msg == sym_nequal || msg == sym_less ||
+                            msg == sym_gt    || msg == sym_nless  || msg == sym_ngt) {
+                            Value b = pop(vm);
+                            Value a = pop(vm);
+                            int cmp = calc_compare(a, b);
+                            if (msg == sym_equal)       push(vm, make_bool(cmp == 0));
+                            else if (msg == sym_nequal) push(vm, make_bool(cmp != 0));
+                            else if (msg == sym_less)   push(vm, make_bool(cmp < 0));
+                            else if (msg == sym_gt)     push(vm, make_bool(cmp > 0));
+                            else if (msg == sym_nless)  push(vm, make_bool(cmp >= 0));
+                            else if (msg == sym_ngt)    push(vm, make_bool(cmp <= 0));
+                            break;
+                        }
+                    }
+
+                    // 1-D. String
+                    if (is_obj_type(receiver, OBJ_STRING) && is_obj_type(rhs, OBJ_STRING)) {
+                        if (msg == sym_plus) {
+                            Value b = pop(vm);
+                            Value a = pop(vm);
+                            push(vm, calc_concat(&vm->heap, a, b));
+                            break;
+                        }
+                        if (msg == sym_equal || msg == sym_nequal || msg == sym_less ||
+                            msg == sym_gt    || msg == sym_nless  || msg == sym_ngt) {
+                            Value b = pop(vm);
+                            Value a = pop(vm);
+                            int cmp = calc_compare(a, b);
+                            if (msg == sym_equal)       push(vm, make_bool(cmp == 0));
+                            else if (msg == sym_nequal) push(vm, make_bool(cmp != 0));
+                            else if (msg == sym_less)   push(vm, make_bool(cmp < 0));
+                            else if (msg == sym_gt)     push(vm, make_bool(cmp > 0));
+                            else if (msg == sym_nless)  push(vm, make_bool(cmp >= 0));
+                            else if (msg == sym_ngt)    push(vm, make_bool(cmp <= 0));
+                            break;
+                        }
+                    }
+
+                    // 1-E. Boolean
+                    if (is_bool(receiver) && is_bool(rhs) && (msg == sym_equal || msg == sym_nequal)) {
+                        bool b = as_bool(pop(vm));
+                        bool a = as_bool(pop(vm));
+                        push(vm, make_bool((msg == sym_equal) ? (a == b) : (a != b)));
+                        break;
+                    }
+                }
+
+                // 2. クラスメソッド / 演算子オーバーロードの動的解決
+                ObjClass* klass = NULL;
+                if (is_obj_type(receiver, OBJ_INSTANCE)) {
+                    klass = ((ObjInstance*)as_obj(receiver))->klass;
+                } else if (is_obj_type(receiver, OBJ_CLASS)) {
+                    klass = (ObjClass*)as_obj(receiver);
+                } else {
+                    klass = get_class_for_value(vm, receiver);
+                }
+
+                Value method = make_nil();
+                if (klass != NULL && klass->vtable != NULL && klass->vtable_names != NULL && msg != NULL) {
+                    for (uint16_t i = 0; i < klass->vtable_count; i++) {
+                        if (klass->vtable_names[i] == msg) {
+                            method = klass->vtable[i];
+                            break;
+                        }
+                    }
+                }
+
+                if (is_nil(method)) {
+                    error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, 0);
+                    return INTERPRET_RUNTIME_ERROR;
+                }
+
+                if (is_obj_type(method, OBJ_NATIVE)) {
+                    ObjNative* native = (ObjNative*)as_obj(method);
+                    if (!native->function(vm, argc)) {
+                        return INTERPRET_RUNTIME_ERROR;
+                    }
+                    break;
+                }
+
+                if (is_obj_type(method, OBJ_FUNCTION)) {
+                    ObjFunction* func = (ObjFunction*)as_obj(method);
+                    if (argc != func->arity) {
+                        error_runtime(ERR_WRONG_ARG_COUNT, func->arity, argc);
+                        return INTERPRET_RUNTIME_ERROR;
+                    }
+                    frame = setup_call_frame(vm, func, NULL, argc);
+                    if (frame == NULL) return INTERPRET_RUNTIME_ERROR;
+                    break;
+                }
+
+                error_runtime(ERR_NOT_CALLABLE);
+                return INTERPRET_RUNTIME_ERROR;
+            }
             case OP_CALL: {
                 uint8_t argc = (uint8_t)get_operand(instruction);
                 Value callee = peek(vm, argc);
