@@ -6,6 +6,7 @@
 #include "vm-error.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include <signal.h>
 
 typedef struct chunk Chunk;
 typedef uint64_t Value;
@@ -29,6 +30,9 @@ typedef struct vm{
     Value* stack_top;
     Table* globals;
 
+    bool should_exit;
+    int exit_code;
+
     GCHeap    heap;
     const char* project_dir;
 
@@ -46,6 +50,7 @@ typedef enum {
     INTERPRET_OK,
     INTERPRET_COMPILE_ERROR,
     INTERPRET_RUNTIME_ERROR,
+    INTERPRET_EXIT,
 } InterpretResult;
 
 void init_vm(VM* vm);
@@ -63,5 +68,6 @@ static inline Value peek(VM* vm, int distance) {
     return vm->stack_top[-1 - distance];
 }
 void bind_native_class_if_needed(ObjClass* klass);
+extern volatile sig_atomic_t g_vm_interrupted;
 
 #endif

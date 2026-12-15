@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <libgen.h>
+#include <signal.h>
 #include <time.h>
 #include <getopt.h>
 #include <sys/stat.h>
@@ -10,6 +11,22 @@
 #include "vm.h"
 #include "bje_loader.h"
 #include "bcd_class_reader.h"
+
+static void handle_sigint(int sig) {
+    (void)sig;
+    g_vm_interrupted = 1;
+    // 2回目の Ctrl+C は OS デフォルト動作で強制終了
+    signal(SIGINT, SIG_DFL);
+}
+
+static void setup_signal_handlers(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_sigint;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; // SA_RESTART を付けない
+    sigaction(SIGINT, &sa, NULL);
+}
 
 static void print_usage(const char* prog) {
     fprintf(stderr, "Usage:\n");
@@ -116,26 +133,35 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
+    setup_signal_handlers();
+
     clock_t start = clock();
     InterpretResult result = interpret(&vm, &main_chunk);
     clock_t end = clock();
     printf("Pure VM Time: %f ms\n", (double)(end - start) / CLOCKS_PER_SEC * 1000.0);
 
-    int exit_code = 0;
-    if (result == INTERPRET_OK && vm.stack_top > vm.stack) {
-        Value exit_val = pop(&vm);
-        if (is_int(exit_val)) {
-            exit_code = as_int(exit_val);
+    // 終了コードの確定
+    if (result == INTERPRET_OK) {
+        if (vm.stack_top > vm.stack) {
+            Value exit_val = pop(&vm);
+            if (is_int(exit_val)) {
+                vm.exit_code = as_int(exit_val);
+            }
+        }
+    } else if (result == INTERPRET_EXIT) {
+        // vm.exit_code は exit() / panic() / SIGINT(130) で設定済み
+    } else {
+        // INTERPRET_RUNTIME_ERROR 等
+        if (vm.exit_code == 0) {
+            vm.exit_code = EXIT_FAILURE;
         }
     }
+    int exit_code = vm.exit_code;
 
-    free_chunk(&main_chunk);
+    // --- 共通クリーンアップ経路 ---
     free_vm(&vm);
+    free_chunk(&main_chunk);
     free_symbol_pool();
-
-    if (result != INTERPRET_OK) {
-        return EXIT_FAILURE;
-    }
 
     return exit_code;
 }

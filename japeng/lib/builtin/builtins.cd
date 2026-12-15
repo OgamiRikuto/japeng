@@ -2,7 +2,11 @@ class Object:
     toString: Function = [ ret String; ];
     print: Function = [];
     println: Function = [];
+    eprint: Function = [];
+    eprintln: Function = [];
     input: Function = [ arg prompt: String = ""; ret String; ];
+    exit: Function = [ arg code: Integer; ];
+    panic: Function = [ arg msg: String; ];
 
 class Integer based Object:
     pow: Function = [ arg n: Integer; ret Integer; ];

@@ -14,7 +14,11 @@
 // 組み込みメソッド
 出力: println
 行出力: println
+エラー出力: eprint
+エラー行出力: eprintln
 入力: input
+終了: exit
+ログ終了: panic
 初期化: init
 破棄: destroy
 取得: get

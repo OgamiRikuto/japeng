@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 
 #define DEBUG_TRACE_EXECUTION 0
 
@@ -90,6 +91,8 @@ const char* op_kind[OP_MAX] = {
 };
 #endif
 
+volatile sig_atomic_t g_vm_interrupted = 0;
+
 static void reset_stack(VM* vm)
 {
     vm->stack_top = vm->stack;
@@ -100,11 +103,13 @@ void init_vm(VM* vm)
     reset_stack(vm);
     vm->frame_count = 0;
     gc_heap_init(&vm->heap, 100000);
-    // gc_heap_init(&vm->heap, 3000);
     vm->heap.owner_vm = vm;
     gc_set_enabled(&vm->heap, false);
     vm->globals = new_table(8);
     init_builtin_classes(vm);
+    vm->should_exit = false;
+    vm->exit_code   = 0;
+    g_vm_interrupted = 0;
 }
 
 void free_vm(VM* vm)
@@ -238,13 +243,18 @@ static InterpretResult run(VM* vm, int stop_frame_count)
         uint32_t instruction_preview = *frame->ip;
         print_instruction(frame, instruction_preview, current_ip);
 #endif
-       if (frame->ip >= frame->chunk->code + frame->chunk->count) {
+        if (g_vm_interrupted) {
+            vm->exit_code   = 130; // 128 + SIGINT(2)
+            vm->should_exit = true;
+            return INTERPRET_EXIT;
+        }
+        if (frame->ip >= frame->chunk->code + frame->chunk->count) {
             error_runtime(ERR_FELL_OFF_END);
             return INTERPRET_RUNTIME_ERROR;
         }
         uint32_t instruction = *frame->ip++;
         Opcode op = get_op(instruction);
-
+    
         switch(op) {
             case OP_CONSTANT: {
                 uint32_t index = get_operand(instruction);
@@ -266,7 +276,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 uint32_t name_idx = get_operand(instruction);
                 Value name_val = frame->chunk->constants[name_idx];
                 Symbol* name = NULL;
-
+    
                 if (is_obj(name_val)) {
                     Obj* obj = as_obj(name_val);
                     // if (is_in_dynamic_heap(&vm->heap, obj)) {
@@ -279,12 +289,12 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         name = (Symbol*)obj;
                     }
                 }
-
+    
                 if (name == NULL) {
                     error_runtime(ERR_UNDEFINED_GLOBAL, "");
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 Value value;
                 if (!table_get(vm->globals, name, &value)) {
                     // 遅延ロード発動！ディスクから .bcd を探索・復元
@@ -303,7 +313,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 uint32_t name_idx = get_operand(instruction);
                 Value name_val = frame->chunk->constants[name_idx];
                 Symbol* name = NULL;
-
+    
                 if (is_obj(name_val)) {
                     Obj* obj = as_obj(name_val);
                     // if (is_in_dynamic_heap(&vm->heap, obj)) {
@@ -314,7 +324,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         name = (Symbol*)obj;
                     }
                 }
-
+    
                 Value val = peek(vm, 0);
                 if (is_obj(val) && ((Obj*)as_obj(val))->type == OBJ_CLASS) {
                     ObjClass* klass = (ObjClass*)as_obj(val);
@@ -327,7 +337,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             }
             case OP_GET_FIELD: {
                 Value receiver = pop(vm);
-
+    
                 if (is_nil(receiver)) {
                     error_runtime(ERR_NULL_REFERENCE, "field");
                     return INTERPRET_RUNTIME_ERROR;
@@ -370,7 +380,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_GET_STATIC: {
                 uint32_t slot = get_operand(instruction);
                 Value receiver = pop(vm);
-
+    
                 if (!is_obj_type(receiver, OBJ_CLASS)) {
                     fprintf(stderr, "[ERR GET_STATIC] slot=%u, int=%d, nil=%d, obj_type=%d\n",
                             slot, is_int(receiver), is_nil(receiver),
@@ -382,17 +392,17 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     error_runtime(ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjClass* klass = (ObjClass*)as_obj(receiver);
                 push(vm, klass->static_fields[slot]);
                 break;
             }
-
+    
             case OP_SET_STATIC: {
                 uint32_t slot = get_operand(instruction);
                 Value value = pop(vm);
                 Value receiver = pop(vm);
-
+    
                 if (!is_obj_type(receiver, OBJ_CLASS)) {
                     fprintf(stderr, "[ERR SET_STATIC] slot=%u, int=%d, nil=%d, obj_type=%d\n",
                             slot, is_int(receiver), is_nil(receiver),
@@ -404,7 +414,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     error_runtime(ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjClass* klass = (ObjClass*)as_obj(receiver);
                 klass->static_fields[slot] = value;
                 gc_write_barrier(&vm->heap, klass, value);
@@ -417,7 +427,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     error_runtime(ERR_CANNOT_INSTANTIATE);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjClass* klass = (ObjClass*)as_obj(class_val);
                 if (klass != NULL && klass != vm->class_object && klass->superclass == NULL) {
                     klass->superclass = vm->class_object;
@@ -483,7 +493,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_SEND: {
                 uint8_t argc = get_send_args(instruction);
                 uint16_t sym_idx = get_send_index(instruction);
-
+    
                 Value sym_val = frame->chunk->constants[sym_idx];
                 Symbol* msg = NULL;
                 if (is_obj(sym_val)) {
@@ -495,17 +505,17 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         msg = (Symbol*)obj;
                     }
                 }
-
+    
                 Value receiver = peek(vm, argc);
                 if (is_nil(receiver)) {
                     error_runtime(ERR_NULL_REFERENCE, msg ? msg->chars : "send");
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 // 1. 組み込み型の二項演算ディスパッチ (argc == 1)
                 if (argc == 1 && msg != NULL) {
                     Value rhs = peek(vm, 0);
-
+    
                     // 1-A. Integer (SmallInteger / BigInteger)
                     if (is_int(receiver) || is_obj_type(receiver, OBJ_BIGINTEGER)) {
                         if (msg == sym_plus || msg == sym_minus || msg == sym_multi ||
@@ -545,7 +555,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                             else if (msg == sym_rem)   push(vm, calc_rem_int_slow(&vm->heap, a, b));
                             break;
                         }
-
+    
                         if (msg == sym_equal || msg == sym_nequal || msg == sym_less ||
                             msg == sym_gt    || msg == sym_nless  || msg == sym_ngt) {
                             Value b = pop(vm);
@@ -562,7 +572,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                             break;
                         }
                     }
-
+    
                     // 1-B. Float
                     if (is_float(receiver) && is_float(rhs)) {
                         if (msg == sym_plus || msg == sym_minus || msg == sym_multi || msg == sym_div) {
@@ -588,7 +598,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                             break;
                         }
                     }
-
+    
                     // 1-C. Decimal
                     if (is_obj_type(receiver, OBJ_DECIMAL) && is_obj_type(rhs, OBJ_DECIMAL)) {
                         if (msg == sym_plus || msg == sym_minus || msg == sym_multi || msg == sym_div) {
@@ -614,7 +624,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                             break;
                         }
                     }
-
+    
                     // 1-D. String
                     if (is_obj_type(receiver, OBJ_STRING) && is_obj_type(rhs, OBJ_STRING)) {
                         if (msg == sym_plus) {
@@ -637,7 +647,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                             break;
                         }
                     }
-
+    
                     // 1-E. Boolean
                     if (is_bool(receiver) && is_bool(rhs) && (msg == sym_equal || msg == sym_nequal)) {
                         bool b = as_bool(pop(vm));
@@ -646,7 +656,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         break;
                     }
                 }
-
+    
                 // 2. クラスメソッド / 演算子オーバーロードの動的解決
                 ObjClass* klass = NULL;
                 if (is_obj_type(receiver, OBJ_INSTANCE)) {
@@ -656,7 +666,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 } else {
                     klass = get_class_for_value(vm, receiver);
                 }
-
+    
                 Value method = make_nil();
                 if (klass != NULL && klass->vtable != NULL && klass->vtable_names != NULL && msg != NULL) {
                     for (uint16_t i = 0; i < klass->vtable_count; i++) {
@@ -666,20 +676,21 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         }
                     }
                 }
-
+    
                 if (is_nil(method)) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, 0);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 if (is_obj_type(method, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method);
                     if (!native->function(vm, argc)) {
+                        if (vm->should_exit) return INTERPRET_EXIT;
                         return INTERPRET_RUNTIME_ERROR;
                     }
                     break;
                 }
-
+    
                 if (is_obj_type(method, OBJ_FUNCTION)) {
                     ObjFunction* func = (ObjFunction*)as_obj(method);
                     if (argc != func->arity) {
@@ -690,19 +701,19 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     if (frame == NULL) return INTERPRET_RUNTIME_ERROR;
                     break;
                 }
-
+    
                 error_runtime(ERR_NOT_CALLABLE);
                 return INTERPRET_RUNTIME_ERROR;
             }
             case OP_CALL: {
                 uint8_t argc = (uint8_t)get_operand(instruction);
                 Value callee = peek(vm, argc);
-
+    
                 if (is_nil(callee)) {
                     error_runtime(ERR_NULL_REFERENCE, "function");
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 if (!is_obj(callee)) {
                     error_runtime(ERR_NOT_CALLABLE);
                     return INTERPRET_RUNTIME_ERROR;
@@ -771,6 +782,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 if (is_obj_type(method, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method);
                     if (!native->function(vm, argc)) {
+                        if (vm->should_exit) return INTERPRET_EXIT;
                         return INTERPRET_RUNTIME_ERROR;
                     }
                     break;
@@ -802,52 +814,55 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_IMPL_SEND: {
                 uint8_t  argc   = get_send_args(instruction);
                 uint16_t cs_idx = get_send_index(instruction);
-
+    
                 Value cs_val = frame->chunk->constants[cs_idx];
                 ObjCallSite* cs = (ObjCallSite*)as_obj(cs_val);
                 uint16_t iface_method_idx = cs->method_index;
-
+    
                 Value receiver = peek(vm, argc);
                 if (is_nil(receiver)) {
                     error_runtime(ERR_NULL_REFERENCE, cs->interface_name ? cs->interface_name->chars : "interface");
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjClass* klass = get_class_for_value(vm, receiver);
                 if (klass == NULL) {
                     error_runtime(ERR_NOT_CALLABLE);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 // 1. canonical_id で itable を検索し、未ヒット時のみ interface_name にフォールバック
                 const InterfaceMap* map = lookup_interface_map(klass, cs->canonical_id);
                 if (map == NULL) {
                     map = lookup_interface_map(klass, cs->interface_name);
                 }
-
+    
                 if (map == NULL || iface_method_idx >= map->method_count) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, iface_method_idx);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 uint16_t real_vtable_slot = map->vtable_slots[iface_method_idx];
                 if (real_vtable_slot == 0xFFFF || real_vtable_slot >= klass->vtable_count) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, real_vtable_slot);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 Value method = klass->vtable[real_vtable_slot];
                 if (is_nil(method)) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, real_vtable_slot);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 if (is_obj_type(method, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method);
-                    if (!native->function(vm, argc)) return INTERPRET_RUNTIME_ERROR;
+                    if (!native->function(vm, argc)) {
+                        if (vm->should_exit) return INTERPRET_EXIT;
+                        return INTERPRET_RUNTIME_ERROR;
+                    }
                     break;
                 }
-
+    
                 if (is_obj_type(method, OBJ_FUNCTION)) {
                     ObjFunction* func = (ObjFunction*)as_obj(method);
                     if (argc != func->arity) {
@@ -858,50 +873,51 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     if (frame == NULL) return INTERPRET_RUNTIME_ERROR;
                     break;
                 }
-
+    
                 error_runtime(ERR_NOT_CALLABLE);
                 return INTERPRET_RUNTIME_ERROR;
             }
             case OP_SUPER_CALL: {
                 uint8_t arg_count = get_send_args(instruction);
                 uint16_t cs_idx   = get_send_index(instruction);
-
+    
                 Value cs_val = frame->chunk->constants[cs_idx];
                 ObjCallSite* cs = (ObjCallSite*)as_obj(cs_val);
                 Symbol* super_cid   = cs->canonical_id ? cs->canonical_id : cs->interface_name;
                 uint16_t vtable_idx = cs->method_index;
-
+    
                 ObjClass* superclass = vm_resolve_class(vm, super_cid);
                 if (superclass == NULL || vtable_idx >= (uint16_t)superclass->vtable_count) {
                     error_runtime(ERR_INVALID_VTABLE_ACCESS, vtable_idx);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 Value method_val = superclass->vtable[vtable_idx];
                 if (is_nil(method_val)) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, vtable_idx);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 if (is_obj_type(method_val, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method_val);
                     if (!native->function(vm, arg_count)) {
+                        if (vm->should_exit) return INTERPRET_EXIT;
                         return INTERPRET_RUNTIME_ERROR;
                     }
                     break;
                 }
-
+    
                 if (!is_obj_type(method_val, OBJ_FUNCTION)) {
                     error_runtime(ERR_NOT_CALLABLE);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjFunction* func = (ObjFunction*)as_obj(method_val);
                 if (arg_count != func->arity) {
                     error_runtime(ERR_WRONG_ARG_COUNT, func->arity, arg_count);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 frame = setup_call_frame(vm, func, NULL, arg_count);
                 if (frame == NULL) return INTERPRET_RUNTIME_ERROR;
                 break;
@@ -909,7 +925,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_STATIC_CALL: {
                 uint8_t arg_count = get_send_args(instruction);
                 uint16_t slot = get_send_index(instruction);
-
+    
                 // 1. スタックからレシーバーのクラスオブジェクトを取得
                 Value receiver = peek(vm, arg_count);
                 if (!is_obj_type(receiver, OBJ_CLASS)) {
@@ -923,44 +939,45 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     error_runtime(ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjClass* klass = (ObjClass*)as_obj(receiver);
-
+    
                 // 2. スロットの範囲チェック
                 if (klass->static_methods == NULL || slot >= klass->static_method_count) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, slot);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 // 3. クラスの static_methods 配列から関数実体を取得
                 Value method_val = klass->static_methods[slot];
                 if (is_nil(method_val)) {
                     error_runtime(ERR_UNIMPLEMENTED_VIRTUAL_METHOD, slot);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 // ネイティブメソッドの場合
                 if (is_obj_type(method_val, OBJ_NATIVE)) {
                     ObjNative* native = (ObjNative*)as_obj(method_val);
                     if (!native->function(vm, arg_count)) {
+                        if (vm->should_exit) return INTERPRET_EXIT;
                         return INTERPRET_RUNTIME_ERROR;
                     }
                     break;
                 }
-
+    
                 // JapEng の関数 (ObjFunction) の場合
                 if (!is_obj_type(method_val, OBJ_FUNCTION)) {
                     error_runtime(ERR_NOT_CALLABLE);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 ObjFunction* func = (ObjFunction*)as_obj(method_val);
-
+    
                 if (vm->frame_count >= FRAME_MAX) {
                     error_runtime(ERR_STACK_OVERFLOW);
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 frame = setup_call_frame(vm, func, NULL, arg_count);
                 if (frame == NULL) return INTERPRET_RUNTIME_ERROR;
                 break;
@@ -976,27 +993,27 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_RETURN: {
                 uint8_t ret_count = (uint8_t)get_operand(instruction);
                 Value ret_values[16];
-
+    
                 // 1. スタックトップから戻り値を順番に取り出す (逆順に取り出して正順に並べる)
                 for (int i = ret_count - 1; i >= 0; i--) {
                     ret_values[i] = pop(vm);
                 }
-
+    
                 CallFrame* ending_frame = frame;
                 vm->frame_count--;
-
+    
                 // 2. コールフレームのスタックを巻き戻す
                 vm->stack_top = ending_frame->slots;
-
+    
                 // 3. 正順 (第1戻り値, 第2戻り値, ...) でスタックに積み直す
                 for (int i = 0; i < ret_count; i++) {
                     push(vm, ret_values[i]);
                 }
-
+    
                 if (vm->frame_count == stop_frame_count) {
                     return INTERPRET_OK;
                 }
-
+    
                 frame = &vm->frames[vm->frame_count - 1];
                 break;
             }
@@ -1163,7 +1180,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 push(vm, make_float(a / b));
                 break;
             }
-
+    
             // --- Decimal 専用 ---
             case OP_ADD_DEC: {
                 ObjDecimal* b = as_decimal(pop(vm));
@@ -1312,7 +1329,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             case OP_INDEX_GET: {
                 Value index_val  = pop(vm);
                 Value target_val = pop(vm);
-
+    
                 if (is_nil(target_val)) {
                     error_runtime(ERR_NULL_REFERENCE, "[]");
                     return INTERPRET_RUNTIME_ERROR;
@@ -1321,9 +1338,9 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     error_runtime(ERR_TYPE_MISMATCH, "Integer", "Non-Integer");
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 int32_t idx = as_int(index_val);
-
+    
                 if (is_obj(target_val)) {
                     Obj* obj = as_obj(target_val);
                     // 1. List の添字アクセス (O(1) C配列アクセス)
@@ -1341,12 +1358,12 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         ObjString* string = (ObjString*)obj;
                         const char* s = string_chars(string);
                         uint32_t byte_len = string->length;
-
+    
                         if (idx < 0) {
                             error_runtime(ERR_INDEX_OUT_OF_BOUNDS, idx, 0);
                             return INTERPRET_RUNTIME_ERROR;
                         }
-
+    
                         // idx 番目の文字の先頭バイト位置まで走査
                         uint32_t current_char = 0;
                         uint32_t byte_pos = 0;
@@ -1354,13 +1371,13 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                             byte_pos += utf8_char_len((unsigned char)s[byte_pos]);
                             current_char++;
                         }
-
+    
                         if (byte_pos >= byte_len || current_char != (uint32_t)idx) {
                             uint32_t total_chars = utf8_char_count(s, byte_len);
                             error_runtime(ERR_INDEX_OUT_OF_BOUNDS, idx, total_chars);
                             return INTERPRET_RUNTIME_ERROR;
                         }
-
+    
                         // 該当文字のバイト長を判定して丸ごと切り出す
                         int clen = utf8_char_len((unsigned char)s[byte_pos]);
                         ObjString* c = gc_new_string(&vm->heap, s + byte_pos, clen);
@@ -1368,16 +1385,16 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         break;
                     }
                 }
-
+    
                 error_runtime(ERR_NOT_CALLABLE);
                 return INTERPRET_RUNTIME_ERROR;
             }
-
+    
             case OP_INDEX_SET: {
                 Value val        = pop(vm);
                 Value index_val  = pop(vm);
                 Value target_val = pop(vm);
-
+    
                 if (is_nil(target_val)) {
                     error_runtime(ERR_NULL_REFERENCE, "[]=");
                     return INTERPRET_RUNTIME_ERROR;
@@ -1386,9 +1403,9 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                     error_runtime(ERR_TYPE_MISMATCH, "Integer", "Non-Integer");
                     return INTERPRET_RUNTIME_ERROR;
                 }
-
+    
                 int32_t idx = as_int(index_val);
-
+    
                 if (is_obj(target_val)) {
                     Obj* obj = as_obj(target_val);
                     if (obj->type == OBJ_LIST) {
@@ -1403,7 +1420,7 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                         break;
                     }
                 }
-
+    
                 error_runtime(ERR_NOT_CALLABLE);
                 return INTERPRET_RUNTIME_ERROR;
             }

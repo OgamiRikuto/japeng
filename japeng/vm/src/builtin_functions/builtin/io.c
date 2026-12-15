@@ -114,6 +114,42 @@ static bool native_print(VM* vm, uint8_t arg_count)
     return true;
 }
 
+static bool native_eprintln(VM* vm, uint8_t arg_count)
+{
+    Value target;
+    if (arg_count == 0 || arg_count == 1) {
+        target = peek(vm, 0);
+    } else {
+        error_runtime(ERR_PRINTLN_ARG_COUNT);
+        return false;
+    }
+
+    print_value(target, stderr);
+    fprintf(stderr, "\n");
+    fflush(stderr);
+
+    for (int i = 0; i <= arg_count; i++) {
+        pop(vm);
+    }
+
+    push(vm, target);
+    return true;
+}
+
+static bool native_eprint(VM* vm, uint8_t arg_count)
+{
+    Value target = peek(vm, 0);
+    print_value(target, stderr);
+    fflush(stderr);
+
+    for (int i = 0; i <= arg_count; i++) {
+        pop(vm);
+    }
+
+    push(vm, target);
+    return true;
+}
+
 static bool native_input(VM* vm, uint8_t arg_count)
 {
     if (arg_count == 1) {
@@ -127,6 +163,11 @@ static bool native_input(VM* vm, uint8_t arg_count)
 
     char input[1024];
     if (fgets(input, sizeof(input), stdin) == NULL) {
+        if (g_vm_interrupted) {
+            vm->exit_code   = 130;
+            vm->should_exit = true;
+            return false;
+        }
         ObjString* empty = gc_new_string(&vm->heap, "", 0);
         push(vm, make_obj((Obj*)empty));
         return true;
@@ -142,9 +183,46 @@ static bool native_input(VM* vm, uint8_t arg_count)
     return true;
 }
 
+static bool native_exit(VM* vm, uint8_t arg_count)
+{
+    int code = 0;
+    if (arg_count >= 1) {
+        Value code_val = pop(vm);
+        if (is_int(code_val)) {
+            code = as_int(code_val);
+        }
+    }
+    pop(vm); // receiver
+
+    vm->exit_code   = code;
+    vm->should_exit = true;
+    return false;
+}
+
+static bool native_panic(VM* vm, uint8_t arg_count)
+{
+    Value msg_val = make_nil();
+    if (arg_count >= 1) {
+        msg_val = pop(vm);
+    }
+    pop(vm); // receiver
+
+    print_value(msg_val, stderr);
+    fprintf(stderr, "\n");
+    fflush(stderr);
+
+    vm->exit_code   = 1;
+    vm->should_exit = true;
+    return false;
+}
+
 void setup_print(VM* vm, ObjClass* klass)
 {
-    vm_define_native(klass, "print",   native_print);
-    vm_define_native(klass, "println", native_println);
-    vm_define_native(klass, "input",   native_input);
+    vm_define_native(klass, "print",    native_print);
+    vm_define_native(klass, "println",  native_println);
+    vm_define_native(klass, "eprint",   native_eprint);
+    vm_define_native(klass, "eprintln", native_eprintln);
+    vm_define_native(klass, "input",    native_input);
+    vm_define_native(klass, "exit",     native_exit);
+    vm_define_native(klass, "panic",    native_panic);
 }
