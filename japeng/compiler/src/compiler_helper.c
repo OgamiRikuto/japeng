@@ -33,6 +33,9 @@ void init_compiler(Compiler* compiler, Chunk* chunk)
     compiler->defined_class = NULL; // shared_classedをあとで渡される
     compiler->with_depth = 0;
     compiler->type_param_count = 0;
+    compiler->allow_multi_return = false;
+    compiler->in_assign_rhs = false;
+    compiler->last_expr_type = NULL;
 }
 
 void emit_inst(Compiler* c, Opcode op, uint32_t operand) {
@@ -317,8 +320,28 @@ bool is_builtin(Symbol* name)
             name == sym_Fraction ||
             name == sym_Close ||
             name == sym_Iterable ||
-            name == sym_GC 
+            name == sym_GC ||
+            name == sym_Error 
             ;
+}
+
+bool is_error_type(Compiler* c, TypeInfo* t)
+{
+    if (t == NULL || t->name == NULL) return false;
+    if (t->name == sym_Auto || t->name == sym_Null ||
+        t->name == sym_Poison || t->name == sym_Void ||
+        t->name == sym_Object) {
+        return false;
+    }
+    if (t->name == sym_Error) return true;
+
+    ClassDef* klass = resolve_class_from_type(c, t);
+    ClassDef* curr = klass;
+    while (curr != NULL) {
+        if (curr->name == sym_Error) return true;
+        curr = curr->superclass;
+    }
+    return false;
 }
 
 bool is_collection_type(Symbol* name)
@@ -391,7 +414,7 @@ Value parse_ast_literal_with_expected(ASTNode* node, TypeInfo* expected_type, Ty
             // Float 限界超過は Decimal に逃がさずエラーとする
             if ((val == HUGE_VAL || val == -HUGE_VAL)) {
                 error_compile(node, ERR_FLOAT_OVERFLOW, str);
-                if (out_type) *out_type = new_type_info(sym_Error, 0);
+                if (out_type) *out_type = new_type_info(sym_Poison, 0);
                 return make_nil();
             }
 
@@ -434,7 +457,7 @@ Value parse_ast_literal_with_expected(ASTNode* node, TypeInfo* expected_type, Ty
         }
 
         default:
-            if (out_type) *out_type = new_type_info(sym_Error, 0);
+            if (out_type) *out_type = new_type_info(sym_Poison, 0);
             return make_nil();
     }
 }
@@ -498,4 +521,39 @@ Symbol* resolve_member_alias(Compiler* c, ClassDef* klass, Symbol* raw_name, boo
         }
     }
     return cand->canonical;
+}
+
+// スタックトップの err を検査し、null でなければ err.handle() を呼んで安全終了する
+// 開始時スタック: [..., err]  ->  終了時スタック: [...] (stack_depth は -1 変化)
+void emit_auto_error_handle(Compiler* c)
+{
+    ClassDef* err_klass = resolve_class(c, sym_Error);
+    int handle_slot = err_klass ? get_vtable_index(err_klass, sym_handle) : -1;
+    if (handle_slot == -1) {
+        Location no_loc = {0};
+        error_at(no_loc, ERR_BUILTIN_CACHE);
+        emit_inst(c, OP_POP, 0);
+        return;
+    }
+
+    emit_inst(c, OP_DUP, 0);                // [..., err, err]
+    emit_constant(c, make_nil());           // [..., err, err, null]
+    emit_inst(c, OP_NEQUAL, 0);             // [..., err, (err != null)]
+
+    int null_jump = emit_jump(c, OP_JUMP_IF_FALSE);
+
+    // --- 非 null パス: err.handle() を仮想呼び出し ---
+    emit_inst(c, OP_POP, 0);                // [..., err] (true を破棄)
+    emit_inst(c, OP_INVOKE_VIRTUAL, make_call_operand(0, (uint16_t)handle_slot));
+    emit_inst(c, OP_POP, 0);                // [...] (handle の戻り値を破棄)
+
+    int end_jump = emit_jump(c, OP_JUMP);
+
+    // --- null パス: 判定結果と null の err を破棄 ---
+    patch_jump(c, null_jump);
+    c->stack_depth += 2;                    // 合流時点のスタック高さ ([..., err, false]) に補正
+    emit_inst(c, OP_POP, 0);                // [..., err] (false を破棄)
+    emit_inst(c, OP_POP, 0);                // [...] (null の err を破棄)
+
+    patch_jump(c, end_jump);
 }

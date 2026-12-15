@@ -51,6 +51,7 @@ bool is_list_type(Symbol* name);
 bool is_string_type(Symbol* name);
 bool is_boolean_type(Symbol* name);
 bool is_builtin(Symbol* name);
+bool is_error_type(Compiler* c, TypeInfo* t);
 bool is_collection_type(Symbol* name);
 Value parse_ast_literal(ASTNode* node, TypeInfo** out_type);
 Value parse_ast_literal_with_expected(ASTNode* node, TypeInfo* expected_type, TypeInfo** out_type);
@@ -112,6 +113,7 @@ void ensure_builtin_dicts_loaded(Compiler* c);
 AliasNode* lookup_dict_alias_head(Compiler* c, Symbol* name);
 Symbol* resolve_name_alias(Compiler* c, Symbol* name);
 Symbol* resolve_member_alias(Compiler* c, ClassDef* klass, Symbol* raw_name, bool include_fields);
+void emit_auto_error_handle(Compiler* c);
 
 
 #endif

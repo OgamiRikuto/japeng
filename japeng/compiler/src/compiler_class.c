@@ -7,6 +7,12 @@
 #include <sys/stat.h>
 #include <limits.h>
 
+static bool is_builtin_source_file(const char* filepath)
+{
+    if (filepath == NULL) return false;
+    return (strstr(filepath, "/builtin/") != NULL || strncmp(filepath, "builtin/", 8) == 0);
+}
+
 static Symbol* get_class_name_from_node(ASTNode* node)
 {
     if (node == NULL) return NULL;
@@ -44,8 +50,9 @@ static ASTNode* find_class_in_node_by_cid(Compiler* c, ASTNode* node, const char
         Symbol* class_name = class_node->klass.classname->identifier.name;
         const char* src_file = node->loc.filename ? node->loc.filename : file;
 
+        bool is_bi_class = is_builtin(class_name) || is_builtin_source_file(src_file);
         char cid_buf[PATH_MAX];
-        make_canonical_id(c->project_dir, src_file, class_name->chars, is_builtin(class_name), cid_buf, sizeof(cid_buf));
+        make_canonical_id(c->project_dir, src_file, class_name->chars, is_bi_class, cid_buf, sizeof(cid_buf));
         if (intern_cstr(cid_buf) == target_cid) {
             return node;
         }
@@ -190,7 +197,10 @@ ClassDef* resolve_class(Compiler* c, Symbol* name)
             if (binding != NULL && binding->klass != NULL) {
                 return binding->klass;
             }
-            if (is_builtin(s)) {
+            char cand_bcd[PATH_MAX], cand_dir[PATH_MAX];
+            snprintf(cand_dir, sizeof(cand_dir), "%s/builtin", get_japeng_lib_dir());
+            get_cache_filepath(cand_dir, s->chars, "bcd", cand_bcd, sizeof(cand_bcd));
+            if (is_builtin(s) || is_cache_fresh(cand_bcd, cand_dir)) {
                 name = s;
                 break;
             }
@@ -198,27 +208,25 @@ ClassDef* resolve_class(Compiler* c, Symbol* name)
     }
 
     // 3. ビルトインクラス (Object, Integer, String, Iterable 等)
-    if (is_builtin(name)) {
-        char cid_buf[256];
-        snprintf(cid_buf, sizeof(cid_buf), "builtin::%s", name->chars);
-        Symbol* cid_sym = intern_cstr(cid_buf);
+    char cid_buf[256];
+    snprintf(cid_buf, sizeof(cid_buf), "builtin::%s", name->chars);
+    Symbol* cid_sym = intern_cstr(cid_buf);
 
-        ClassDef* reg = find_in_global_registry(c, cid_sym);
-        if (reg != NULL) return reg;
+    ClassDef* reg = find_in_global_registry(c, cid_sym);
+    if (reg != NULL) return reg;
 
-        const char* stdlib_dir = get_japeng_lib_dir();
-        char builtin_dir[PATH_MAX];
-        snprintf(builtin_dir, sizeof(builtin_dir), "%s/builtin", stdlib_dir);
-        char builtin_bcd[PATH_MAX];
-        get_cache_filepath(builtin_dir, name->chars, "bcd", builtin_bcd, sizeof(builtin_bcd));
-        if (is_cache_fresh(builtin_bcd, builtin_dir)) {
-            ClassDef* loaded = load_class_type_from_bcd(c, builtin_bcd);
-            if (loaded != NULL) {
-                loaded->canonical_id = cid_sym;
-                if (c->defined_class == NULL) c->defined_class = new_table(16);
-                table_set(c->defined_class, cid_sym, make_obj((Obj*)loaded));
-                return loaded;
-            }
+    const char* stdlib_dir = get_japeng_lib_dir();
+    char builtin_dir[PATH_MAX];
+    snprintf(builtin_dir, sizeof(builtin_dir), "%s/builtin", stdlib_dir);
+    char builtin_bcd[PATH_MAX];
+    get_cache_filepath(builtin_dir, name->chars, "bcd", builtin_bcd, sizeof(builtin_bcd));
+    if (is_cache_fresh(builtin_bcd, builtin_dir)) {
+        ClassDef* loaded = load_class_type_from_bcd(c, builtin_bcd);
+        if (loaded != NULL) {
+            loaded->canonical_id = cid_sym;
+            if (c->defined_class == NULL) c->defined_class = new_table(16);
+            table_set(c->defined_class, cid_sym, make_obj((Obj*)loaded));
+            return loaded;
         }
     }
 
@@ -912,8 +920,9 @@ void declare_class_skeleton(Compiler* c, ASTNode* node)
     Symbol* class_name = class_node->klass.classname->identifier.name;
 
     const char* src_file = node->loc.filename ? node->loc.filename : c->filename;
+    bool is_bi_class = is_builtin(class_name) || is_builtin_source_file(src_file);
     char cid_buf[PATH_MAX];
-    make_canonical_id(c->project_dir, src_file, class_name->chars, is_builtin(class_name), cid_buf, sizeof(cid_buf));
+    make_canonical_id(c->project_dir, src_file, class_name->chars, is_bi_class, cid_buf, sizeof(cid_buf));
     Symbol* cid_sym = intern_cstr(cid_buf);
 
     // すでに同じ戸籍IDがグローバル台帳にあれば、ローカルバインディングだけ張って戻る
@@ -1448,7 +1457,8 @@ void compile_class_body(Compiler* c, ASTNode* node)
 
     if (had_compile_error) return;
 
-    if (!is_builtin(class_name)) {
+    bool is_bi_class = is_builtin(class_name) || is_builtin_source_file(node->loc.filename);
+    if (!is_bi_class) {
         Symbol* global_sym = klass->canonical_id ? klass->canonical_id : class_name;
         uint32_t class_const_idx = add_constant(c->chunk, make_obj((Obj*)klass));
         uint32_t name_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
@@ -1464,7 +1474,7 @@ void compile_class_body(Compiler* c, ASTNode* node)
 
     bool is_building_lib = (strstr(target_cache_dir, "lib") != NULL);
 
-    if (!is_builtin(class_name) || is_building_lib) {
+    if (!is_bi_class || is_building_lib) {
         const char* src_file = node->loc.filename;
         const char* fn_only = src_file ? strrchr(src_file, '/') : NULL;
         fn_only = fn_only ? fn_only + 1 : (src_file ? src_file : "unknown.cd");
@@ -1489,8 +1499,9 @@ void compile_class_def(Compiler* c, ASTNode* node)
     Symbol* class_name = class_node->klass.classname->identifier.name;
 
     const char* src_file = node->loc.filename ? node->loc.filename : c->filename;
+    bool is_bi_class = is_builtin(class_name) || is_builtin_source_file(src_file);
     char cid_buf[PATH_MAX];
-    make_canonical_id(c->project_dir, src_file, class_name->chars, is_builtin(class_name), cid_buf, sizeof(cid_buf));
+    make_canonical_id(c->project_dir, src_file, class_name->chars, is_bi_class, cid_buf, sizeof(cid_buf));
     Symbol* cid_sym = intern_cstr(cid_buf);
 
     ClassDef* existing = find_in_global_registry(c, cid_sym);
@@ -1532,8 +1543,9 @@ ClassDef* resolve_class_from_file(Compiler* c, const char* file_path)
     if (dot) *dot = '\0';
     Symbol* class_sym = intern_cstr(class_name_buf);
 
+    bool is_bi_class = is_builtin(class_sym) || is_builtin_source_file(file_path);
     char cid_buf[PATH_MAX];
-    make_canonical_id(c->project_dir, file_path, class_sym->chars, is_builtin(class_sym), cid_buf, sizeof(cid_buf));
+    make_canonical_id(c->project_dir, file_path, class_sym->chars, is_bi_class, cid_buf, sizeof(cid_buf));
     Symbol* cid_sym = intern_cstr(cid_buf);
 
     // 1. すでにグローバル台帳にロード済みなら即返却

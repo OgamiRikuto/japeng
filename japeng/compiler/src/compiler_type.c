@@ -18,7 +18,7 @@ void collect_args(ASTNode* node, ASTNode** list, int* count, int max)
 // 外側のスコープを遡って変数の型を特定する
 TypeInfo* resolve_upvalue_type(Compiler* c, Symbol* name)
 {
-    if (c->enclosing == NULL) return new_type_info(sym_Error, 0);
+    if (c->enclosing == NULL) return new_type_info(sym_Poison, 0);
 
     int local = resolve_local(c->enclosing, name);
     if (local != -1) {
@@ -215,7 +215,7 @@ TypeInfo* extract_iterable_element_type(Compiler* c, TypeInfo* rec_type)
 bool is_assignable(Compiler* c, TypeInfo* target, TypeInfo* source) {
     if (target == NULL || source == NULL) return false;
 
-    if (target->name == sym_Error || source->name == sym_Error) return true;
+    if (target->name == sym_Poison || source->name == sym_Poison) return true;
 
     // 1. auto なら無条件で代入可能
     if (target->name == sym_Auto || source->name == sym_Auto) return true;
@@ -477,7 +477,7 @@ static bool is_func_type_param(TypeInfo* fn_type, Symbol* sym)
 
 static void bind_inferred_type(TypeEnv* env, Symbol* param, TypeInfo* actual) 
 {
-    if (actual == NULL || actual->name == sym_Auto || actual->name == sym_Error) return;
+    if (actual == NULL || actual->name == sym_Auto || actual->name == sym_Poison) return;
     for (int i = 0; i < env->count; i++) {
         if (env->params[i] == param) return; // 既にバインド済みなら維持
     }
@@ -509,7 +509,7 @@ static void infer_func_type_env(TypeInfo* fn_type, TypeInfo* formal, TypeInfo* a
 // ASTやシグネチャ内の型変数を、実型に再帰置換する (上部に配置)
 TypeInfo* substitute_type(TypeInfo* formal, TypeEnv* env) 
 {
-    if (formal == NULL) return new_type_info(sym_Error, 0);
+    if (formal == NULL) return new_type_info(sym_Poison, 0);
 
     // 1. 型パラメータの置換
     for (int i = 0; i < env->count; i++) {
@@ -545,14 +545,14 @@ TypeInfo* substitute_type(TypeInfo* formal, TypeEnv* env)
 // メソッド呼び出しの型解決・引数チェック・コード生成
 TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* rec_type) 
 {
-    if (send_node == NULL || rec_type == NULL) return new_type_info(sym_Error, 0);
+    if (send_node == NULL || rec_type == NULL) return new_type_info(sym_Poison, 0);
 
     Symbol* raw_msg = send_node->send.message->identifier.name;
     Symbol* msg = resolve_name_alias(c, send_node->send.message->identifier.name);
 
     // 1. すでにエラーが出ている場合は、連鎖エラーを出さずに黙って Error を返す
-    if (rec_type->name == sym_Error) {
-        return new_type_info(sym_Error, 0);
+    if (rec_type->name == sym_Poison) {
+        return new_type_info(sym_Poison, 0);
     }
 
     // 2. Void に対するメソッド呼び出しは専用のエラーを出す
@@ -560,14 +560,14 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         error_compile(send_node, ERR_UNDEFINED_MESSAGE, 
                       send_node->send.message->identifier.name->chars, 
                       rec_type->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     if (rec_type->name == sym___multi__) {
         error_compile(send_node, ERR_UNDEFINED_MESSAGE, 
                       send_node->send.message->identifier.name->chars, 
                       "複数戻り値 (多値)");
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     if (is_type_parameter(c, rec_type->name)) {
@@ -588,7 +588,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
     ClassDef* klass = resolve_class_from_type(c, rec_type);
     if (klass == NULL) {
         error_compile(send_node, ERR_CLASS_NOT_REGISTERED, rec_type->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     msg = resolve_member_alias(c, klass, raw_msg, true);
@@ -614,7 +614,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
             }
             if (find_field_index(klass, msg) != -1) {
                 error_compile(send_node, ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
-                return new_type_info(sym_Error, 0);
+                return new_type_info(sym_Poison, 0);
             }
         } else {
             // 通常のインスタンスフィールド
@@ -633,7 +633,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
             } else {
                 error_compile(send_node, ERR_UNDEFINED_MESSAGE, msg->chars, klass->name->chars);
             }
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
     }
 
@@ -641,7 +641,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
     TypeInfo* formal_fn_type = find_method_type(klass, msg);
     if (formal_fn_type == NULL) {
         error_compile(send_node, ERR_UNDEFINED_MESSAGE, msg->chars, rec_type->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     // 3. 型環境のバインド (クラスの仮型引数 -> 実型引数)
@@ -669,7 +669,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         } else {
             error_compile(send_node, ERR_METHOD_ARITY_RANGE, msg->chars, min_argc, max_argc, actual_argc);
         }
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     // 5. 実引数の評価と型収集
@@ -737,7 +737,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
        int static_slot = get_static_method_index(klass, msg);
         if (static_slot == -1) {
             error_compile(send_node, ERR_UNDEFINED_CLASS_METHOD, msg->chars, klass->name->chars);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
         uint32_t operand = make_call_operand((uint8_t)max_argc, (uint16_t)static_slot);
@@ -748,7 +748,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         int iface_method_idx = get_vtable_index(rec_class, msg);
         if (iface_method_idx == -1) {
             error_compile(send_node, ERR_UNDEFINED_MESSAGE, msg->chars, rec_class->name->chars);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
         ObjCallSite* cs = new_call_site(rec_class->name, rec_class->canonical_id, (uint16_t)iface_method_idx);
@@ -760,7 +760,7 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         int vtable_idx = get_vtable_index(rec_class, msg);
         if (vtable_idx == -1) {
             error_compile(send_node, ERR_UNDEFINED_MESSAGE, msg->chars, rec_class ? rec_class->name->chars : "unknown");
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
         uint32_t operand = make_call_operand((uint8_t)max_argc, vtable_idx);
@@ -792,6 +792,20 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
         multi_ret->type_args[i] = concrete_fn_type->type_args[concrete_fn_type->param_count + i];
     }
     c->stack_depth += (ret_count - 1);
+
+    // 複数変数受け取り文脈でない場合、末尾が Error なら自動で handle して 1 値化
+    if (!c->allow_multi_return && is_error_type(c, multi_ret->type_args[ret_count - 1])) {
+        emit_auto_error_handle(c);
+        if (ret_count == 2) {
+            return multi_ret->type_args[0];
+        }
+        TypeInfo* trimmed = new_type_info(sym___multi__, ret_count - 1);
+        for (int i = 0; i < ret_count - 1; i++) {
+            trimmed->type_args[i] = multi_ret->type_args[i];
+        }
+        return trimmed;
+    }
+
     return multi_ret;
 }
 
@@ -830,7 +844,7 @@ static void compile_binary_operands(Compiler* c, ASTNode* node, TypeInfo** out_l
 
 // 式をコンパイルしつつ、その式の型 (TypeInfo*) を返す
 TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
-    if (node == NULL) return new_type_info(sym_Error, 0);
+    if (node == NULL) return new_type_info(sym_Poison, 0);
 
     switch (node->kind) {
         case AST_LITERAL: {
@@ -868,7 +882,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     if (c->is_static_method) {
                         error_compile(node, ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
                         emit_constant(c, make_nil());
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
 
                     emit_load_self(c);
@@ -890,7 +904,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             }
             error_compile(node, ERR_UNDEFINED_VAR, node->identifier.name->chars);
             emit_constant(c, make_nil());
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
         case AST_BLOCK: {
@@ -936,7 +950,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                         if (!has_ellipsis && (actual_argc < min_argc || actual_argc > max_argc)) {
                             error_compile(node, ERR_FUNC_ARITY_MISMATCH, msg->chars, max_argc, actual_argc);
                             emit_constant(c, make_nil());
-                            return new_type_info(sym_Error, 0);
+                            return new_type_info(sym_Poison, 0);
                         }
                     }
 
@@ -1029,6 +1043,18 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                                 multi_ret->type_args[i] = concrete_fn_type->type_args[concrete_fn_type->param_count + i];
                             }
                             c->stack_depth += (ret_count - 1);
+
+                            if (!c->allow_multi_return && is_error_type(c, multi_ret->type_args[ret_count - 1])) {
+                                emit_auto_error_handle(c);
+                                if (ret_count == 2) {
+                                    return multi_ret->type_args[0];
+                                }
+                                TypeInfo* trimmed = new_type_info(sym___multi__, ret_count - 1);
+                                for (int i = 0; i < ret_count - 1; i++) {
+                                    trimmed->type_args[i] = multi_ret->type_args[i];
+                                }
+                                return trimmed;
+                            }
                             return multi_ret;
                         }
                     }
@@ -1040,7 +1066,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 TypeInfo* rec_type = compile_expression(c, node->send.receiver);
                 if (!is_integer_type(rec_type->name)) {
                     error_compile(node, ERR_TYPE_MISMATCH, sym_Integer->chars, rec_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
                 emit_inst(c, OP_BNOT, 0);
                 return rec_type;
@@ -1055,7 +1081,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 if (!is_integer_type(lhs->name) || !is_integer_type(rhs->name)) {
                     Symbol* bad_sym = !is_integer_type(lhs->name) ? lhs->name : rhs->name;
                     error_compile(node, ERR_BITWISE_OP_TYPE, msg->chars, bad_sym->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 if (msg == sym_shl)     emit_inst(c, OP_SHL, 0);
@@ -1070,9 +1096,9 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             if (msg == sym_and) {
                 // 1. 左辺の評価
                 TypeInfo* lhs_type = compile_expression(c, node->send.receiver);
-                if (!is_boolean_type(lhs_type->name) && lhs_type->name != sym_Auto && lhs_type->name != sym_Error) {
+                if (!is_boolean_type(lhs_type->name) && lhs_type->name != sym_Auto && lhs_type->name != sym_Poison) {
                     error_compile(node->send.receiver, ERR_LOGICAL_OP_TYPE, msg->chars, lhs_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 2. 偽なら右辺を評価せず終了地点へジャンプ (スタック上の lhs はそのまま残す)
@@ -1081,9 +1107,9 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 // 3. 真のパス: スタック上の真値を捨てて、右辺を評価
                 emit_inst(c, OP_POP, 0);
                 TypeInfo* rhs_type = compile_expression(c, node->send.args);
-                if (!is_boolean_type(rhs_type->name) && rhs_type->name != sym_Auto && rhs_type->name != sym_Error) {
+                if (!is_boolean_type(rhs_type->name) && rhs_type->name != sym_Auto && rhs_type->name != sym_Poison) {
                     error_compile(node->send.receiver, ERR_LOGICAL_OP_TYPE, msg->chars, rhs_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 4. ジャンプ先をパッチ (左辺が偽だった場合はここに着地し、左辺値がスタックトップに残る)
@@ -1095,9 +1121,9 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             if (msg == sym_or) {
                 // 1. 左辺の評価
                 TypeInfo* lhs_type = compile_expression(c, node->send.receiver);
-                if (!is_boolean_type(lhs_type->name) && lhs_type->name != sym_Auto && lhs_type->name != sym_Error) {
+                if (!is_boolean_type(lhs_type->name) && lhs_type->name != sym_Auto && lhs_type->name != sym_Poison) {
                     error_compile(node->send.receiver, ERR_LOGICAL_OP_TYPE, msg->chars, lhs_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 2. 偽なら右辺を評価する場所へジャンプ
@@ -1111,9 +1137,9 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 emit_inst(c, OP_POP, 0);
 
                 TypeInfo* rhs_type = compile_expression(c, node->send.args);
-                if (!is_boolean_type(rhs_type->name) && rhs_type->name != sym_Auto && rhs_type->name != sym_Error) {
+                if (!is_boolean_type(rhs_type->name) && rhs_type->name != sym_Auto && rhs_type->name != sym_Poison) {
                     error_compile(node->send.receiver, ERR_LOGICAL_OP_TYPE, msg->chars, rhs_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 5. 式末尾へのジャンプ先をパッチ
@@ -1123,9 +1149,9 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             // 単項論理否定 
             if (msg == sym_not && node->send.args == NULL) {
                 TypeInfo* rec_type = compile_expression(c, node->send.receiver);
-                if (!is_boolean_type(rec_type->name) && rec_type->name != sym_Auto && rec_type->name != sym_Error) {
+                if (!is_boolean_type(rec_type->name) && rec_type->name != sym_Auto && rec_type->name != sym_Poison) {
                     error_compile(node, ERR_LOGICAL_OP_TYPE, "!", rec_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
                 emit_inst(c, OP_NOT, 0);
                 return rec_type; // Boolean
@@ -1137,14 +1163,14 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 TypeInfo* rhs = NULL;
                 compile_binary_operands(c, node, &lhs, &rhs);
 
-                if (lhs == NULL || rhs == NULL || lhs->name == sym_Error || rhs->name == sym_Error) {
-                    return new_type_info(sym_Error, 0);
+                if (lhs == NULL || rhs == NULL || lhs->name == sym_Poison || rhs->name == sym_Poison) {
+                    return new_type_info(sym_Poison, 0);
                 }
                 
                 if (is_type_parameter(c, lhs->name) || is_type_parameter(c, rhs->name)) {
                     if (!type_equals(lhs, rhs)) {
                         error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
                     uint32_t sym_idx = add_constant(c->chunk, make_obj((Obj*)msg));
                     emit_inst(c, OP_SEND, make_call_operand(1, (uint16_t)sym_idx));
@@ -1156,20 +1182,20 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     if (msg == sym_plus) {
                         if (!is_string_type(rhs->name)) {
                             error_compile(node, ERR_TYPE_MISMATCH, sym_String->chars, rhs->name->chars);
-                            return new_type_info(sym_Error, 0);
+                            return new_type_info(sym_Poison, 0);
                         }
                         emit_inst(c, OP_CONCAT, 0);
                         return lhs;
                     }
                     error_compile(node, ERR_NON_NUMERIC_OPERATION, msg->chars, lhs->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 組み込み数値型 (Integer, Float, Decimal) の同型判定とインライン命令発行
                 if (is_integer_type(lhs->name) || is_float_type(lhs->name) || is_decimal_type(lhs->name)) {
                     if (!type_equals(lhs, rhs)) {
                         error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
 
                     // 1-A. 整数同士
@@ -1186,7 +1212,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     if (is_float_type(lhs->name)) {
                         if (msg == sym_rem) {
                             error_compile(node, ERR_NON_NUMERIC_OPERATION, msg->chars, lhs->name->chars);
-                            return new_type_info(sym_Error, 0);
+                            return new_type_info(sym_Poison, 0);
                         }
                         if (msg == sym_plus)       emit_inst(c, OP_ADD_FLOAT, 0);
                         else if (msg == sym_minus) emit_inst(c, OP_SUB_FLOAT, 0);
@@ -1199,7 +1225,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     if (is_decimal_type(lhs->name)) {
                         if (msg == sym_rem) {
                             error_compile(node, ERR_NON_NUMERIC_OPERATION, msg->chars, lhs->name->chars);
-                            return new_type_info(sym_Error, 0);
+                            return new_type_info(sym_Poison, 0);
                         }
                         if (msg == sym_plus)       emit_inst(c, OP_ADD_DEC, 0);
                         else if (msg == sym_minus) emit_inst(c, OP_SUB_DEC, 0);
@@ -1213,13 +1239,13 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 ClassDef* klass = resolve_class_from_type(c, lhs);
                 if (klass == NULL) {
                     error_compile(node, ERR_CLASS_NOT_REGISTERED, lhs->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 TypeInfo* method_type = find_method_type(klass, msg);
                 if (method_type == NULL) {
                     error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, klass->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 型チェック (rhs が引数型と一致するか)
@@ -1227,14 +1253,14 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     error_compile(node, ERR_ARG_TYPE_MISMATCH, 1,
                                   type_to_string(method_type->type_args[0]),
                                   type_to_string(rhs));
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // vtable インデックスを取得して、argc: 1 で直接呼び出し命令を発行！
                 int vtable_idx = get_vtable_index(klass, msg);
                 if (vtable_idx == -1) {
                     error_compile(node, ERR_UNDEFINED_CLASS_METHOD, klass->name->chars, msg->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
                 emit_inst(c, OP_INVOKE_VIRTUAL, make_call_operand(1, vtable_idx));
 
@@ -1248,14 +1274,14 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 TypeInfo* rhs = NULL;
                 compile_binary_operands(c, node, &lhs, &rhs);
 
-                if (lhs == NULL || rhs == NULL || lhs->name == sym_Error || rhs->name == sym_Error) {
-                    return new_type_info(sym_Error, 0);
+                if (lhs == NULL || rhs == NULL || lhs->name == sym_Poison || rhs->name == sym_Poison) {
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 if (is_type_parameter(c, lhs->name) || is_type_parameter(c, rhs->name)) {
                     if (!type_equals(lhs, rhs)) {
                         error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
                     uint32_t sym_idx = add_constant(c->chunk, make_obj((Obj*)msg));
                     emit_inst(c, OP_SEND, make_call_operand(1, (uint16_t)sym_idx));
@@ -1272,7 +1298,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                         is_decimal_type(non_null->name) ||
                         is_boolean_type(non_null->name)) {
                         error_compile(node, ERR_TYPE_MISMATCH, non_null->name->chars, sym_Null->chars);
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
 
                     if (msg == sym_equal)  emit_inst(c, OP_EQUAL, 0);
@@ -1286,11 +1312,11 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     is_boolean_type(lhs->name)) {
                     if (!type_equals(lhs, rhs)) {
                         error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
                     if (is_boolean_type(lhs->name) && !is_equality) {
                         error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, lhs->name->chars);
-                        return new_type_info(sym_Error, 0);
+                        return new_type_info(sym_Poison, 0);
                     }
 
                     // 1. 整数型同士
@@ -1318,13 +1344,13 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 ClassDef* klass = resolve_class_from_type(c, lhs);
                 if (klass == NULL) {
                     error_compile(node, ERR_CLASS_NOT_REGISTERED, lhs->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 TypeInfo* method_type = find_method_type(klass, msg);
                 if (method_type == NULL) {
                     error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, klass->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // 型チェック (rhs が引数型と一致するか)
@@ -1332,14 +1358,14 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     error_compile(node, ERR_ARG_TYPE_MISMATCH, 1,
                                   type_to_string(method_type->type_args[0]),
                                   type_to_string(rhs));
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 // vtable インデックスを取得して、argc: 1 で直接呼び出し命令を発行！
                 int vtable_idx = get_vtable_index(klass, msg);
                 if (vtable_idx == -1) {
                     error_compile(node, ERR_UNDEFINED_CLASS_METHOD, klass->name->chars, msg->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
                 emit_inst(c, OP_INVOKE_VIRTUAL, make_call_operand(1, vtable_idx));
 
@@ -1351,7 +1377,16 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             }
 
             // インスタンスメソッド呼び出し (レシーバを push してから型解決へ)
+            bool saved_multi = c->allow_multi_return;
+            bool saved_rhs   = c->in_assign_rhs;
+            c->allow_multi_return = false;
+            c->in_assign_rhs      = false;
+
             TypeInfo* rec_type = compile_expression(c, node->send.receiver);
+
+            c->allow_multi_return = saved_multi;
+            c->in_assign_rhs      = saved_rhs;
+
             return resolve_method_call_type(c, node, rec_type);
         }
 
@@ -1359,20 +1394,20 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             TypeInfo* target_type = compile_expression(c, node->index_access.target);
             TypeInfo* index_type  = compile_expression(c, node->index_access.index);
 
-            if (target_type->name == sym_Error || index_type->name == sym_Error) {
-                return new_type_info(sym_Error, 0);
+            if (target_type->name == sym_Poison || index_type->name == sym_Poison) {
+                return new_type_info(sym_Poison, 0);
             }
 
             if (!is_list_type(target_type->name) && !is_string_type(target_type->name) &&
                 target_type->name != sym_Auto) {
                 error_compile(node->index_access.target, ERR_INDEX_TARGET_INVALID, target_type->name->chars);
-                return new_type_info(sym_Error, 0);
+                return new_type_info(sym_Poison, 0);
             }
 
             // 添字は整数型でなければならない
             if (!is_integer_type(index_type->name) && index_type->name != sym_Auto) {
                 error_compile(node->index_access.index, ERR_INDEX_KEY_NOT_INT, index_type->name->chars);
-                return new_type_info(sym_Error, 0);
+                return new_type_info(sym_Poison, 0);
             }
 
             emit_inst(c, OP_INDEX_GET, 0);
@@ -1402,13 +1437,13 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             if (klass == NULL) {
                 error_compile(node, ERR_CLASS_NOT_REGISTERED, class_name ? class_name->chars : "unknown");
                 emit_constant(c, make_nil());
-                return new_type_info(sym_Error, 0);
+                return new_type_info(sym_Poison, 0);
             }
             Symbol* name = klass->name;
             if (klass->is_interface) {
                 error_compile(node, ERR_CANNOT_INSTANTIATE_INTERFACE, class_name->chars);
                 emit_constant(c, make_nil());
-                return new_type_info(sym_Error, 0);
+                return new_type_info(sym_Poison, 0);
             }
             // 2. ジェネリクスを反映した具象型の構築 
             TypeInfo* target_type = build_type_info(c, node->construct.class_node);
@@ -1465,7 +1500,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 if (actual_argc < min_argc) {
                     error_compile(node, ERR_METHOD_ARITY_RANGE, "init", min_argc, max_argc, actual_argc);
                     emit_constant(c, make_nil());
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
             } else {
                 if (actual_argc < min_argc || actual_argc > max_argc) {
@@ -1475,7 +1510,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                         error_compile(node, ERR_METHOD_ARITY_RANGE, "init", min_argc, max_argc, actual_argc);
                     }
                     emit_constant(c, make_nil());
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
             }
 
@@ -1573,7 +1608,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     Value z_dec = parse_ast_literal_with_expected(zero_lit, peek_t, &dummy);
                     emit_constant(c, z_dec);
                     TypeInfo* t = compile_expression(c, opnd);
-                    if (t->name == sym_Error) return t;
+                    if (t->name == sym_Poison) return t;
                     emit_inst(c, OP_SUB_DEC, 0);
                     return t;
                 }
@@ -1584,7 +1619,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 emit_constant(c, make_int(0));
 
                 TypeInfo* t = compile_expression(c, opnd);
-                if (t == NULL || t->name == sym_Error) return new_type_info(sym_Error, 0);
+                if (t == NULL || t->name == sym_Poison) return new_type_info(sym_Poison, 0);
 
                 if (is_integer_type(t->name)) {
                     emit_inst(c, OP_SUB_INT, 0);
@@ -1609,19 +1644,19 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 }
 
                 error_compile(node, ERR_NON_NUMERIC_OPERATION, "-", t->name->chars);
-                return new_type_info(sym_Error, 0);
+                return new_type_info(sym_Poison, 0);
             }
 
             // op == sym_not / sym_bnot
             TypeInfo* operand_type = compile_expression(c, node->unary.operand);
-            if (operand_type == NULL || operand_type->name == sym_Error) {
-                return new_type_info(sym_Error, 0);
+            if (operand_type == NULL || operand_type->name == sym_Poison) {
+                return new_type_info(sym_Poison, 0);
             }
 
             if (op == sym_not) {
                 if (!is_boolean_type(operand_type->name) && operand_type->name != sym_Auto) {
                     error_compile(node, ERR_LOGICAL_OP_TYPE, "!", operand_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
                 emit_inst(c, OP_NOT, 0);
                 return new_type_info(sym_Boolean, 0);
@@ -1630,18 +1665,18 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             if (op == sym_bnot) {
                 if (!is_integer_type(operand_type->name)) {
                     error_compile(node, ERR_TYPE_MISMATCH, sym_Integer->chars, operand_type->name->chars);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
                 emit_inst(c, OP_BNOT, 0);
                 return operand_type;
             }
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
             
         default:
             compile(c, node);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
     }
 }
 

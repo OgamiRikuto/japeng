@@ -1,0 +1,28 @@
+class Error based Object:
+    message: String;
+    code: Integer = 1;
+
+    init: Function = [
+        arg _code: Integer = 1, msg: String = "";
+    ];
+
+    log: Function = [
+        message.eprintln;
+    ];
+
+    handle: Function = [
+        self.log;
+        self.exit(code);
+    ];
+
+class FileNotExistError based Error:
+    init: Function = [
+        arg msg: String = "";
+        super.init(1, msg);
+    ];
+
+class ZeroDivisionError based Error:
+    init: Function = [
+        arg msg: String = "";
+        super.init(1, msg);
+    ];

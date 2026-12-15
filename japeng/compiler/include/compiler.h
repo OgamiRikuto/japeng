@@ -76,6 +76,10 @@ typedef struct compiler {
 
     Symbol* type_params[MAX_TYPE_PARAMS];
     int type_param_count;
+
+    bool allow_multi_return;      // 複数変数代入 (a, b = expr) の右辺評価中か
+    bool in_assign_rhs;           // 単一代入 (x = expr) の右辺トップレベル評価中か
+    TypeInfo* last_expr_type;     // 直前に評価された式の型（式文の戻り値処理用）
 } Compiler;
 
 void init_compiler_symbols(void);

@@ -32,8 +32,8 @@ void collect_identifiers(ASTNode* node, ASTNode** list, int* count)
 // 複合代入の型チェックおよび演算結果型の決定
 static TypeInfo* check_compound_type(Compiler* c, ASTNode* node, Symbol* msg, TypeInfo* lhs, TypeInfo* rhs) 
 {
-    if (lhs == NULL || rhs == NULL) return new_type_info(sym_Error, 0);
-    if (lhs->name == sym_Error || rhs->name == sym_Error) return new_type_info(sym_Error, 0);
+    if (lhs == NULL || rhs == NULL) return new_type_info(sym_Poison, 0);
+    if (lhs->name == sym_Poison || rhs->name == sym_Poison) return new_type_info(sym_Poison, 0);
 
     // 1. 文字列結合 (+= のみ許可)
     if (is_string_type(lhs->name)) {
@@ -41,11 +41,11 @@ static TypeInfo* check_compound_type(Compiler* c, ASTNode* node, Symbol* msg, Ty
             if (is_string_type(rhs->name)) return lhs;
             
             error_compile(node, ERR_TYPE_MISMATCH, sym_String->chars, rhs->name->chars);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
         // 文字列に対する -=, *=, /= は禁止
         error_compile(node, ERR_NON_NUMERIC_OPERATION, msg->chars, lhs->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     bool is_bit_compound = (msg == sym_band_eq || msg == sym_bor_eq ||
@@ -54,7 +54,7 @@ static TypeInfo* check_compound_type(Compiler* c, ASTNode* node, Symbol* msg, Ty
         if (!is_integer_type(lhs->name) || !is_integer_type(rhs->name)) {
             error_compile(node, ERR_TYPE_MISMATCH, sym_Integer->chars,
                           !is_integer_type(lhs->name) ? lhs->name->chars : rhs->name->chars);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
         return lhs;
     }
@@ -65,17 +65,17 @@ static TypeInfo* check_compound_type(Compiler* c, ASTNode* node, Symbol* msg, Ty
 
     if (!lhs_num) {
         error_compile(node, ERR_NON_NUMERIC_OPERATION, msg->chars, lhs->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
     if (!rhs_num) {
         error_compile(node, ERR_NON_NUMERIC_OPERATION, msg->chars, rhs->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     // 3. 案A: 同型チェック (Integer += Float などの暗黙混在は弾く)
     if (!type_equals(lhs, rhs)) {
         error_compile(node, ERR_TYPE_MISMATCH, lhs->name->chars, rhs->name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     return lhs;
@@ -177,7 +177,7 @@ bool compile_compound_assignment(Compiler* c, ASTNode* node)
 
         // 既存の代入コンパイル (ケース 4: 添字代入) へ流す
         TypeInfo* res = compile_assignment(c, assign_node);
-        return res != NULL && res->name != sym_Error;
+        return res != NULL && res->name != sym_Poison;
     }
 
     if (name == NULL) {
@@ -339,14 +339,26 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         // パターン 2: 右辺が単一の式（多値関数呼び出し）の場合
         // ---------------------------------------------------------
         if (expr_count == 1) {
+            bool saved_multi = c->allow_multi_return;
+            bool saved_rhs   = c->in_assign_rhs;
+            c->allow_multi_return = true;
+            c->in_assign_rhs      = false;
             TypeInfo* rhs_type = compile_expression(c, exprs[0]);
+            c->allow_multi_return = saved_multi;
+            c->in_assign_rhs      = saved_rhs;
 
             if (rhs_type != NULL && rhs_type->name == sym___multi__) {
                 int actual_ret_count = rhs_type->type_arg_count;
 
+                if (actual_ret_count == var_count + 1 &&
+                    is_error_type(c, rhs_type->type_args[actual_ret_count - 1])) {
+                    emit_auto_error_handle(c);
+                    actual_ret_count--;
+                }
+
                 if (actual_ret_count != var_count) {
                     error_compile(node, ERR_MULTI_ASSIGN_COUNT_MISMATCH, var_count, actual_ret_count);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 for (int i = 0; i < var_count; i++) {
@@ -366,10 +378,10 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
             }
 
             error_compile(node, ERR_MULTI_ASSIGN_COUNT_MISMATCH, var_count, 1);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
         error_compile(node, ERR_MULTI_ASSIGN_COUNT_MISMATCH, var_count, expr_count);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     // =========================================================
@@ -472,14 +484,26 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         // パターン 2: 右辺が単一の式（多値関数呼び出し a, b are self f;）
         // ---------------------------------------------------------
         if (expr_count == 1) {
+            bool saved_multi = c->allow_multi_return;
+            bool saved_rhs   = c->in_assign_rhs;
+            c->allow_multi_return = true;
+            c->in_assign_rhs      = false;
             TypeInfo* rhs_type = compile_expression(c, exprs[0]);
+            c->allow_multi_return = saved_multi;
+            c->in_assign_rhs      = saved_rhs;
 
             if (rhs_type != NULL && rhs_type->name == sym___multi__) {
                 int actual_ret_count = rhs_type->type_arg_count;
 
+                if (actual_ret_count == var_count + 1 &&
+                    is_error_type(c, rhs_type->type_args[actual_ret_count - 1])) {
+                    emit_auto_error_handle(c);
+                    actual_ret_count--;
+                }
+
                 if (actual_ret_count != var_count) {
                     error_compile(node, ERR_MULTI_ASSIGN_COUNT_MISMATCH, var_count, actual_ret_count);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 int slots[MAX_ARGS];
@@ -509,11 +533,11 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
             }
 
             error_compile(node, ERR_MULTI_ASSIGN_COUNT_MISMATCH, var_count, 1);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
         error_compile(node, ERR_MULTI_ASSIGN_COUNT_MISMATCH, var_count, expr_count);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     // =========================================================
@@ -640,7 +664,13 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                 Value lit_val = parse_ast_literal_with_expected(node->send.args, declared_type, &actual_type);
                 emit_constant(c, lit_val);
             } else {
+                bool saved_multi = c->allow_multi_return;
+                bool saved_rhs   = c->in_assign_rhs;
+                c->allow_multi_return = false;
+                c->in_assign_rhs      = true;
                 actual_type = compile_expression(c, node->send.args);
+                c->allow_multi_return = saved_multi;
+                c->in_assign_rhs      = saved_rhs;
             }
 
             if (declared_type->name == sym_Auto) {
@@ -649,7 +679,7 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                 if (!is_assignable(c, declared_type, actual_type)) {
                     error_compile(node->send.args ? node->send.args : node->send.receiver, ERR_ASSIGN_TYPE_MISMATCH,
                                   type_to_string(actual_type), var_name->chars, type_to_string(declared_type));
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
             }
 
@@ -671,7 +701,7 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                                         : resolve_class(c, type_name);
         if (klass == NULL) {
             error_compile(decl, ERR_CLASS_NOT_REGISTERED, type_name->chars);
-            return new_type_info(sym_Error, 0);
+            return new_type_info(sym_Poison, 0);
         }
 
         // 引数の収集
@@ -684,13 +714,24 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         // 右辺が1式で、その型がすでに declared_type に代入可能な場合
         // 新規インスタンス生成 (OP_NEW_INSTANCE) ではなく、右辺の評価結果をそのまま変数に格納！
         if (actual_argc == 1) {
+            bool saved_multi = c->allow_multi_return;
+            bool saved_rhs   = c->in_assign_rhs;
+            c->allow_multi_return = false;
+            c->in_assign_rhs      = true;
             TypeInfo* actual_type = compile_expression(c, args[0]);
+            c->allow_multi_return = saved_multi;
+            c->in_assign_rhs      = saved_rhs;
+
             if (is_assignable(c, declared_type, actual_type)) {
                 int slot = add_local(c, var_name, declared_type);
                 emit_inst(c, OP_SET_LOCAL, (uint32_t)slot);
                 return declared_type;
             }
-            emit_inst(c, OP_POP, 0);
+            if (is_error_type(c, actual_type)) {
+                emit_auto_error_handle(c);
+            } else {
+                emit_inst(c, OP_POP, 0);
+            }
         }
 
         // 1. クラスをロードしてインスタンス生成
@@ -774,7 +815,7 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
             if (rec_name == sym_self) {
                 if (c->is_static_method) {
                     error_compile(node, ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 Symbol* field_name = lhs_send->send.message->identifier.name;
@@ -785,11 +826,17 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
 
                         emit_load_self(c);
 
+                        bool saved_multi = c->allow_multi_return;
+                        bool saved_rhs   = c->in_assign_rhs;
+                        c->allow_multi_return = false;
+                        c->in_assign_rhs      = true;
                         TypeInfo* val_type = compile_expression(c, node->send.args);
+                        c->allow_multi_return = saved_multi;
+                        c->in_assign_rhs      = saved_rhs;
                         if (!is_assignable(c, f_info.type, val_type)) {
                             error_compile(node->send.args, ERR_ASSIGN_TYPE_MISMATCH,
                                           type_to_string(val_type), field_name->chars, type_to_string(f_info.type));
-                            return new_type_info(sym_Error, 0);
+                            return new_type_info(sym_Poison, 0);
                         }
 
                         emit_inst(c, OP_SET_FIELD, (uint32_t)field_idx);
@@ -811,7 +858,13 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         int slot = resolve_local(c, target_name);
         if (slot != -1) {
             TypeInfo* var_type = c->locals[slot].type;
+            bool saved_multi = c->allow_multi_return;
+            bool saved_rhs   = c->in_assign_rhs;
+            c->allow_multi_return = false;
+            c->in_assign_rhs      = true;
             TypeInfo* val_type = compile_expression(c, node->send.args);
+            c->allow_multi_return = saved_multi;
+            c->in_assign_rhs      = saved_rhs;
 
             if (!is_assignable(c, var_type, val_type)) {
                 error_compile(node->send.args, ERR_ASSIGN_TYPE_MISMATCH,
@@ -827,7 +880,13 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         int upval = resolve_upvalue(c, target_name);
         if (upval != -1) {
             TypeInfo* upval_type = resolve_upvalue_type(c, target_name);
+            bool saved_multi = c->allow_multi_return;
+            bool saved_rhs   = c->in_assign_rhs;
+            c->allow_multi_return = false;
+            c->in_assign_rhs      = true;
             TypeInfo* val_type = compile_expression(c, node->send.args);
+            c->allow_multi_return = saved_multi;
+            c->in_assign_rhs      = saved_rhs;
 
             if (!is_assignable(c, upval_type, val_type)) {
                 error_compile(node->send.args, ERR_ASSIGN_TYPE_MISMATCH,
@@ -852,7 +911,13 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                 uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
                 emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
 
+                bool saved_multi = c->allow_multi_return;
+                bool saved_rhs   = c->in_assign_rhs;
+                c->allow_multi_return = false;
+                c->in_assign_rhs      = true;
                 TypeInfo* val_type = compile_expression(c, node->send.args);
+                c->allow_multi_return = saved_multi;
+                c->in_assign_rhs      = saved_rhs;
                 if (!is_assignable(c, f_info.type, val_type)) {
                     error_compile(node->send.args, ERR_ASSIGN_TYPE_MISMATCH,
                                   type_to_string(val_type), target_name->chars, type_to_string(f_info.type));
@@ -868,12 +933,18 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
             if (field_idx != -1) {
                 if (c->is_static_method) {
                     error_compile(node, ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
-                    return new_type_info(sym_Error, 0);
+                    return new_type_info(sym_Poison, 0);
                 }
 
                 FieldInfo f_info = c->current_class->field_infos[field_idx];
                 emit_load_self(c);
+                bool saved_multi = c->allow_multi_return;
+                bool saved_rhs   = c->in_assign_rhs;
+                c->allow_multi_return = false;
+                c->in_assign_rhs      = true;
                 TypeInfo* field_type = compile_expression(c, node->send.args);
+                c->allow_multi_return = saved_multi;
+                c->in_assign_rhs      = saved_rhs;
 
                 if (!is_assignable(c, f_info.type, field_type)) {
                     error_compile(node->send.args, ERR_ASSIGN_TYPE_MISMATCH,
@@ -887,7 +958,7 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         }
 
         error_compile(node, ERR_ASSIGN_UNDEFINED_VAR, target_name->chars);
-        return new_type_info(sym_Error, 0);
+        return new_type_info(sym_Poison, 0);
     }
 
     // =========================================================
@@ -921,7 +992,7 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
         return val_type;
     }
 
-    return new_type_info(sym_Error, 0);
+    return new_type_info(sym_Poison, 0);
 }
 
 void compile_mesage_send(Compiler* c, ASTNode* node, Symbol* msg)
@@ -987,5 +1058,5 @@ void compile_mesage_send(Compiler* c, ASTNode* node, Symbol* msg)
         return;
     }
 
-    compile_expression(c, node);
+    c->last_expr_type = compile_expression(c, node);
 }

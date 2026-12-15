@@ -1,0 +1,3 @@
+Error: エラーが発生しました。
+FileNotExistError: ファイルが存在しません。
+ZeroDivisionError: 0で除算することはできません。

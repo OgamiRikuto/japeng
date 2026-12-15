@@ -56,10 +56,11 @@ void compile_statement_node(Compiler* c, ASTNode* node)
 
     int depth_before = c->stack_depth;
     int locals_before = c->local_count;
+    c->last_expr_type = NULL;
 
     compile(c, node);
 
-    // ★ 式文の末尾処理（余分な戻り値を捨てる）
+    // 式文の末尾処理（余分な戻り値を捨てる）
     if (node->kind == AST_SEND && node->send.message != NULL) {
         Symbol* msg = node->send.message->identifier.name;
 
@@ -79,7 +80,11 @@ void compile_statement_node(Compiler* c, ASTNode* node)
         }
 
         // 通常のメッセージ送信（式文: 10 println; など）のみ戻り値を破棄
-        emit_inst(c, OP_POP, 0);
+        if (is_error_type(c, c->last_expr_type)) {
+            emit_auto_error_handle(c);
+        } else {
+            emit_inst(c, OP_POP, 0);
+        }
     }
 #ifndef __EMSCRIPTEN__
     int expected_increase = c->local_count - locals_before;

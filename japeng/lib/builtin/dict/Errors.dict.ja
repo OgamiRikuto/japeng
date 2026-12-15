@@ -1,0 +1,10 @@
+エラー型: Error
+メッセージ: message
+終了コード: code
+
+初期化: init
+ログ出力: log
+ハンドラ: handle
+
+ファイル非存在エラー型: FileNotExistError
+ゼロ除算エラー型: ZeroDivisionError

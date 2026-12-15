@@ -73,6 +73,8 @@ typedef struct symbol {
     X(Boolean,      "Boolean") \
     X(Fraction,     "Fraction") \
     X(GC,           "GC") \
+    X(Error,        "Error") \
+    X(handle,       "handle") \
     X(Close,        "Close") \
     X(close,        "close") \
     X(Iterable,     "Iterable") \
@@ -80,7 +82,7 @@ typedef struct symbol {
     X(Null,         "Null") \
     X(__multi__,    "__multi__") \
     X(Void,         "Void") \
-    X(Error,        "Error") \
+    X(Poison,        "__errror__") \
     X(File,         "File") \
     X(Clock,        "Clock") \
     X(Random,       "Random") \

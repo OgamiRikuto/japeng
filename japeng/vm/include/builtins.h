@@ -19,6 +19,7 @@ void setup_string(VM* vm);
 void setup_gc(VM* vm);
 
 void set_static_int(ObjClass* klass, const char* name, int32_t val);
+void register_error_natives(ObjClass* klass);
 void register_file_natives(ObjClass* klass);
 void register_clock_natives(ObjClass* klass);
 void register_random_natives(ObjClass* klass);

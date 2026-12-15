@@ -131,7 +131,7 @@ void compile_if(Compiler* c, ASTNode* node)
 
     TypeInfo* cond_type = compile_expression(c, cond_node);
     if (cond_type != NULL && !is_boolean_type(cond_type->name) &&
-        cond_type->name != sym_Auto && cond_type->name != sym_Error) {
+        cond_type->name != sym_Auto && cond_type->name != sym_Poison) {
         error_compile(cond_node, ERR_IF_COND_NOT_BOOL, "if", cond_type->name->chars);
         return;
     }
@@ -169,7 +169,7 @@ void compile_repeat(Compiler* c, ASTNode* node)
     
         TypeInfo* cond_type = compile_expression(c, cond_node);
         if (cond_type != NULL && !is_boolean_type(cond_type->name) &&
-            cond_type->name != sym_Auto && cond_type->name != sym_Error) {
+            cond_type->name != sym_Auto && cond_type->name != sym_Poison) {
             error_compile(cond_node, ERR_REPEAT_COND_NOT_BOOL, cond_type->name->chars);
             return;
         }
@@ -215,7 +215,7 @@ void compile_repeat(Compiler* c, ASTNode* node)
         // 1. 上限値 (limit) を評価して匿名スロットに格納
         TypeInfo* limit_type = compile_expression(c, node->send.receiver);
         if (limit_type != NULL && !is_integer_type(limit_type->name) &&
-            limit_type->name != sym_Auto && limit_type->name != sym_Error) {
+            limit_type->name != sym_Auto && limit_type->name != sym_Poison) {
             error_compile(node->send.receiver, ERR_REPEAT_LIMIT_NOT_INT, limit_type->name->chars);
             return;
         }
@@ -580,7 +580,7 @@ void compile_each(Compiler* c, ASTNode* node)
 
     // 2. レシーバを評価してスロットに保持 (スタック: +1)
     TypeInfo* rec_type = compile_expression(c, node->send.receiver);
-    if (rec_type == NULL || rec_type->name == sym_Error) return;
+    if (rec_type == NULL || rec_type->name == sym_Poison) return;
 
     bool is_collection = is_collection_type(rec_type->name);
     bool is_string     = is_string_type(rec_type->name);

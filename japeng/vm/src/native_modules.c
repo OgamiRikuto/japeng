@@ -19,6 +19,11 @@ void bind_native_class_if_needed(ObjClass* klass)
 {
     if (klass == NULL || klass->name == NULL) return;
 
+    if (klass->name == sym_Error) {
+        register_error_natives(klass);
+        return;
+    }
+
     if (klass->name == sym_File) {
         register_file_natives(klass);
         return;
