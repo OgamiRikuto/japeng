@@ -59,17 +59,22 @@ static int get_binary_precedence(const Symbol* op) {
 }
 
 // ノードが二項演算子（単一引数を持つ演算子メッセージ送信）か判定
-static bool is_binary_op_send(const ASTNode* node) {
+static bool is_binary_op_node(const ASTNode* node) {
     if (!node || node->kind != AST_SEND) return false;
-    if (node->is_parenthesized) return false;
     if (!node->send.receiver || !node->send.message || !node->send.args) return false;
     
     if (node->send.args->kind == AST_STMT) return false;
     if (node->send.message->kind != AST_IDENTIFIER) return false;
 
-    // ★ 優先度が 0 より大きい（登録された演算子である）こと！
+    // 優先度が 0 より大きい（登録された演算子である）こと
     Symbol* op = node->send.message->identifier.name;
     return get_binary_precedence(op) > 0;
+}
+
+// 括弧で保護されていない（親から回転可能な）二項演算ノードか判定
+static bool is_unparenthesized_binary_op(const ASTNode* node) {
+    if (!node || node->is_parenthesized) return false;
+    return is_binary_op_node(node);
 }
 
 // -----------------------------------------------------------------------------
@@ -77,12 +82,12 @@ static bool is_binary_op_send(const ASTNode* node) {
 // -----------------------------------------------------------------------------
 // 二項演算ノードの木を優先順位に従って回転・組み替えるコア関数
 static ASTNode* rotate_binary_op(ASTNode* node) {
-    if (!is_binary_op_send(node)) return node;
+    if (!is_binary_op_node(node)) return node;
 
-    // 左辺（receiver）が二項演算ノードの場合のチェック
+    // 左辺（receiver）が括弧なしの二項演算ノードの場合のチェック
     // 構造: (A op_left B) op_root C
     ASTNode* left = node->send.receiver;
-    if (is_binary_op_send(left)) {
+    if (is_unparenthesized_binary_op(left)) {
         Symbol* op_root = node->send.message->identifier.name;
         Symbol* op_left = left->send.message->identifier.name;
 
@@ -92,10 +97,14 @@ static ASTNode* rotate_binary_op(ASTNode* node) {
         // 例: (1 + 2) * 3 のように、親（*）の方が左の子（+）よりも優先度が高い場合
         // 期待する構造: 1 + (2 * 3)
         if (prec_root > prec_left) {
-            // ノードの付け替え（右回転）
             ASTNode* a = left->send.receiver;
             ASTNode* b = left->send.args;
             ASTNode* c = node->send.args;
+
+            // 括弧フラグを新しいルート（left）へ引き継ぐ
+            bool was_paren = node->is_parenthesized;
+            node->is_parenthesized = false;
+            left->is_parenthesized = was_paren;
 
             // node（*）のレシーバを B に、引数を C に付け替えて (B * C) を構成
             node->send.receiver = b;
@@ -112,7 +121,7 @@ static ASTNode* rotate_binary_op(ASTNode* node) {
     }
 
     ASTNode* right = node->send.args;
-    if (is_binary_op_send(right)) {
+    if (is_unparenthesized_binary_op(right)) {
         Symbol* op_root = node->send.message->identifier.name;
         Symbol* op_right = right->send.message->identifier.name;
 
@@ -128,11 +137,16 @@ static ASTNode* rotate_binary_op(ASTNode* node) {
             ASTNode* b = right->send.receiver;
             ASTNode* c = right->send.args;
 
-            // node（%）を (A % B) に組み替え
+            // 括弧フラグを新しいルート（right）へ引き継ぐ
+            bool was_paren = node->is_parenthesized;
+            node->is_parenthesized = false;
+            right->is_parenthesized = was_paren;
+
+            // node を (A op_root B) に組み替え
             node->send.receiver = a;
             node->send.args = b;
 
-            // right（!=）を ((A % B) != C) に組み替え
+            // right を ((A op_root B) op_right C) に組み替え
             right->send.receiver = node;
             right->send.args = c;
 

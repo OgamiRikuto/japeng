@@ -1,0 +1,5 @@
+t: ErrorTester = ErrorTester();
+err: Error = t.write_only(true);
+if (err != null) [
+    ("single caught: " + err.message).println;
+];

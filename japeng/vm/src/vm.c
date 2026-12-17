@@ -109,11 +109,34 @@ void init_vm(VM* vm)
     init_builtin_classes(vm);
     vm->should_exit = false;
     vm->exit_code   = 0;
+    vm->draining_finalizers = false;
     g_vm_interrupted = 0;
 }
 
 void free_vm(VM* vm)
 {
+    if (vm->globals != NULL) {
+        int cap = vm->globals->capacity + 16;
+        ObjClass** classes = (ObjClass**)malloc(sizeof(ObjClass*) * cap);
+        int count = 0;
+        
+        for (int i = 0; i < vm->globals->capacity; i++) {
+            HashEntry* entry = &vm->globals->entries[i];
+            if (entry->status != OCCUPIED || !is_obj(entry->value)) continue;
+            Obj* obj = as_obj(entry->value);
+            if (obj == NULL || obj->type != OBJ_CLASS) continue;
+            
+            ObjClass* klass = (ObjClass*)obj;
+            bool dup = false;
+            for (int j = 0; j < count; j++) {
+                if (classes[j] == klass) { dup = true; break; }
+            }
+            if (!dup) classes[count++] = klass;
+        }
+        
+        vm_free_all_classes(classes, count);
+        free(classes);
+    }
     table_free(vm->globals);
     gc_heap_destroy(&vm->heap);
 }
@@ -247,6 +270,10 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             vm->exit_code   = 130; // 128 + SIGINT(2)
             vm->should_exit = true;
             return INTERPRET_EXIT;
+        }
+        if (vm->heap.finalize_count > 0 && !vm->draining_finalizers) {
+            vm_drain_finalizers(vm);
+            if (vm->should_exit) return INTERPRET_EXIT;
         }
         if (frame->ip >= frame->chunk->code + frame->chunk->count) {
             error_runtime(ERR_FELL_OFF_END);
@@ -1518,6 +1545,61 @@ bool vm_call_function(VM* vm, Value func_val, uint8_t arg_count, Value* args, Va
         pop(vm); // 戻り値が不要な場合 (forEach など) は破棄
     }
     return true;
+}
+
+void vm_call_destroy(VM* vm, ObjInstance* inst)
+{
+    if (vm == NULL || inst == NULL || vm->frame_count >= FRAME_MAX) return;
+    ObjClass* klass = (ObjClass*)inst->klass;
+    if (klass == NULL || klass->vtable_count <= 1) return;
+
+    // vtable[1] が destroy スロット
+    Value method = klass->vtable[1];
+    if (is_nil(method)) return;
+
+    Value* saved_stack_top = vm->stack_top;
+    bool saved_should_exit = vm->should_exit;
+    int  saved_exit_code   = vm->exit_code;
+    vm->should_exit = false;
+
+    push(vm, make_obj((Obj*)inst));
+
+    if (is_obj_type(method, OBJ_NATIVE)) {
+        ObjNative* native = (ObjNative*)as_obj(method);
+        native->function(vm, 0);
+    } else if (is_obj_type(method, OBJ_FUNCTION)) {
+        ObjFunction* func = (ObjFunction*)as_obj(method);
+        if (func->arity == 0) {
+            int stop_frame_count = vm->frame_count;
+            if (setup_call_frame(vm, func, NULL, 0) != NULL) {
+                run(vm, stop_frame_count);
+            }
+        }
+    }
+
+    vm->stack_top = saved_stack_top;
+    if (saved_should_exit) {
+        vm->should_exit = true;
+        vm->exit_code   = saved_exit_code;
+    }
+}
+
+void vm_drain_finalizers(VM* vm)
+{
+    if (vm == NULL || vm->draining_finalizers) return;
+    GCHeap* heap = &vm->heap;
+    if (heap->finalize_count == 0) return;
+
+    vm->draining_finalizers = true;
+    int idx = 0;
+    while (idx < heap->finalize_count) {
+        ObjInstance* inst = heap->finalize_queue[idx++];
+        if (inst != NULL) {
+            vm_call_destroy(vm, inst);
+        }
+    }
+    heap->finalize_count = 0;
+    vm->draining_finalizers = false;
 }
 
 #if DEBUG_TRACE_EXECUTION

@@ -1,0 +1,5 @@
+p: PlainBox = PlainBox();
+r1: BaseResource = BaseResource("A");
+r2: SubResource = SubResource("B");
+r1.close;
+"end main".println;

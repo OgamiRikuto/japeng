@@ -1,0 +1,28 @@
+class PlainBox:
+    x: Integer = 1;
+
+class BaseResource:
+    name: String;
+    closed: Boolean = false;
+
+    init: Function = [
+        arg _name: String = "res";
+        name = _name;
+    ];
+
+    close: Function = [
+        if (!closed) [
+            closed = true;
+            ("destroyed:" + name).println;
+        ];
+    ];
+
+    destroy: Function = [
+        self.close;
+    ];
+
+class SubResource based BaseResource:
+    init: Function = [
+        arg _name: String = "sub";
+        super.init(_name);
+    ];

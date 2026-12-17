@@ -32,6 +32,7 @@ typedef struct vm{
 
     bool should_exit;
     int exit_code;
+    bool draining_finalizers;
 
     GCHeap    heap;
     const char* project_dir;
@@ -57,6 +58,8 @@ void init_vm(VM* vm);
 void free_vm(VM* vm);
 InterpretResult interpret(VM* vm, Chunk* chunk);
 bool vm_call_function(VM* vm, Value func_val, uint8_t arg_count, Value* args, Value* out_result);
+void vm_call_destroy(VM* vm, ObjInstance* inst);
+void vm_drain_finalizers(VM* vm);
 
 void push(VM* vm, Value value);
 Value pop(VM* vm);

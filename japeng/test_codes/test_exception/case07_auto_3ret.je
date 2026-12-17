@@ -1,0 +1,7 @@
+t: ErrorTester = ErrorTester();
+a, b: Auto = t.fetch_pair(false);
+a.println;
+b.println;
+
+x, y: Auto = t.fetch_pair(true);
+"unreachable".println;

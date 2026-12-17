@@ -1,0 +1,6 @@
+t: ErrorTester = ErrorTester();
+v, err: Auto = t.fetch_int(true);
+if (err != null) [
+    ("caught: " + err.message).println;
+    err.code.println;
+];

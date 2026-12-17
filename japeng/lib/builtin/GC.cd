@@ -10,3 +10,9 @@ class GC based Object:
     static usedBytes:    Function = [ ret Integer; ];
     static usedSlots:    Function = [ ret Integer; ];
     static capacity:     Function = [ ret Integer; ];
+    static peakBytes:    Function = [ ret Integer; ];
+    static minorCount:   Function = [ ret Integer; ];
+    static fullCount:    Function = [ ret Integer; ];
+    static resetPeak:    Function = [];
+    static totalTimeMs:  Function = [ ret Float; ];
+    static maxPauseMs:   Function = [ ret Float; ];

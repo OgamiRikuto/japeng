@@ -105,11 +105,13 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
     Symbol** pool = load_string_pool(fp, &pool_count);
     if (!pool) { fclose(fp); return NULL; }
 
-    // ★ 型メタデータセクションへジャンプ！
+    // 型メタデータセクションへジャンプ！
     fseek(fp, header.type_meta_offset, SEEK_SET);
 
     uint8_t is_iface = 0;
+    uint8_t has_destroy = 0;
     fread(&is_iface, sizeof(uint8_t), 1, fp);
+    fread(&has_destroy, sizeof(uint8_t), 1, fp);
 
     // ① クラス型
     TypeInfo* class_type = read_type_info(fp, pool);
@@ -123,6 +125,7 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
     ClassDef* klass = new_class(class_name, class_type, superclass, super_type, 0);
     klass->canonical_id = class_type->canonical_id;
     klass->is_interface = (is_iface != 0);
+    klass->has_custom_destroy = (has_destroy != 0) || (superclass != NULL && superclass->has_custom_destroy);
 
     // 先にグローバル台帳へ仮登録（相互参照・再帰ロード防止）
     if (klass->canonical_id != NULL) {

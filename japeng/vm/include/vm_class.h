@@ -46,6 +46,7 @@ typedef struct ObjClass {
     Value*           static_methods;
     Symbol**         static_method_names;
 
+    bool             has_custom_destroy;
     // インターフェース対応表 (canonical_id をキーとするオープンアドレスハッシュ表)
     bool             is_interface;
     uint16_t         interface_count;
@@ -63,6 +64,7 @@ void      vm_define_native(ObjClass* klass, const char* name, NativeFn func);
 void      vm_define_static_native(ObjClass* klass, const char* name, NativeFn func);
 
 void      vm_free_class(ObjClass* klass);
+void vm_free_all_classes(ObjClass** classes, int count);
 ObjString* new_static_string(const char* chars, size_t length);
 void      vm_free_static_value(Value val);
 void      vm_free_static_chunk(Chunk* chunk);

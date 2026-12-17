@@ -4,6 +4,7 @@
 #include "chunk.h"
 #include "table.h"
 #include <stdio.h>
+#include <time.h>
 
 #define GC_PROGRESS_STEPS 20
 
@@ -92,6 +93,12 @@ static void mark_roots(VM* vm, bool is_minor) {
 
     for (int i = 0; i < vm->heap.temp_root_count; i++) {
         mark_object(&vm->heap, vm->heap.temp_roots[i], is_minor);
+    }
+
+    for (int i = 0; i < vm->heap.finalize_count; i++) {
+        if (vm->heap.finalize_queue[i] != NULL) {
+            mark_object(&vm->heap, vm->heap.finalize_queue[i], is_minor);
+        }
     }
 
     // 1. コールフレームが保持するチャンクの定数プールを保護
@@ -380,21 +387,81 @@ static void sweep(GCHeap* heap, bool is_minor) {
     heap->remembered_count = new_rem_count;
 }
 
+static void gc_enqueue_finalizers(VM* vm, bool is_minor) {
+    GCHeap* heap = &vm->heap;
+    if (is_minor) {
+        for (size_t idx = 0; idx < heap->young_count; idx++) {
+            uint32_t slot_idx = heap->young_slots[idx];
+            Slot* slot = gc_get_slot(heap, slot_idx);
+            ObjHeader* h = &slot->header;
+
+            if (!(h->flags & GC_FLAG_ALLOCATED)) continue;
+            if (h->flags & GC_FLAG_MARK) continue;
+            if (h->type != OBJ_INSTANCE) continue;
+            if (h->flags & GC_FLAG_FINALIZED) continue;
+
+            ObjInstance* inst = &slot->instance;
+            ObjClass* klass = (ObjClass*)inst->klass;
+            if (klass == NULL || !klass->has_custom_destroy) continue;
+
+            h->flags |= GC_FLAG_FINALIZED;
+            gc_push_finalizer(heap, inst);
+            mark_object(heap, (Obj*)inst, false);
+        }
+    } else {
+        for (size_t i = 0; i < heap->capacity; i++) {
+            Slot* slot = gc_get_slot(heap, (uint32_t)i);
+            ObjHeader* h = &slot->header;
+
+            if (!(h->flags & GC_FLAG_ALLOCATED)) continue;
+            if (h->flags & GC_FLAG_MARK) continue;
+            if (h->type != OBJ_INSTANCE) continue;
+            if (h->flags & GC_FLAG_FINALIZED) continue;
+
+            ObjInstance* inst = &slot->instance;
+            ObjClass* klass = (ObjClass*)inst->klass;
+            if (klass == NULL || !klass->has_custom_destroy) continue;
+
+            h->flags |= GC_FLAG_FINALIZED;
+            gc_push_finalizer(heap, inst);
+            mark_object(heap, (Obj*)inst, false);
+        }
+    }
+}
+
+static inline uint64_t gc_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
 void gc_collect_minor(VM* vm) {
     if (vm->heap.force_full_gc) {
         gc_collect_full(vm);
         return;
     }
+    vm->heap.minor_gc_count++;
+    uint64_t t0 = gc_now_ns();
+
     gc_debug_snapshot(vm, "BEFORE MINOR GC");
     gc_debug_announce_start("MINOR");
     mark_roots(vm, true);
+    gc_enqueue_finalizers(vm, true);
     sweep(&vm->heap, true);
     update_gc_threshold(&vm->heap);
     gc_debug_announce_end(&vm->heap);
     gc_debug_snapshot(vm, "AFTER MINOR GC");
+
+    uint64_t elapsed = gc_now_ns() - t0;
+    vm->heap.total_gc_ns += elapsed;
+    if (elapsed > vm->heap.max_gc_pause_ns) {
+        vm->heap.max_gc_pause_ns = elapsed;
+    }
 }
 
 void gc_collect_full(VM* vm) {
+    vm->heap.full_gc_count++;
+    uint64_t t0 = gc_now_ns();
     gc_debug_snapshot(vm, "BEFORE FULL GC");
     gc_debug_announce_start("FULL");
     vm->heap.force_full_gc = false;
@@ -404,8 +471,45 @@ void gc_collect_full(VM* vm) {
     vm->heap.remembered_count = 0;
 
     mark_roots(vm, false);
+    gc_enqueue_finalizers(vm, false);
     sweep(&vm->heap, false);
     update_gc_threshold(&vm->heap);
     gc_debug_announce_end(&vm->heap);
     gc_debug_snapshot(vm, "AFTER FULL GC");
+
+    uint64_t elapsed = gc_now_ns() - t0;
+    vm->heap.total_gc_ns += elapsed;
+    if (elapsed > vm->heap.max_gc_pause_ns) {
+        vm->heap.max_gc_pause_ns = elapsed;
+    }
+}
+
+void gc_finalize_all_on_exit(VM* vm) {
+    if (vm == NULL) return;
+    GCHeap* heap = &vm->heap;
+    gc_set_enabled(heap, false);
+
+    vm_drain_finalizers(vm);
+
+    size_t initial_cap = heap->capacity;
+    for (size_t i = 0; i < initial_cap; i++) {
+        Slot* slot = gc_get_slot(heap, (uint32_t)i);
+        ObjHeader* h = &slot->header;
+
+        // 1. 空きスロットを弾く
+        if (!(h->flags & GC_FLAG_ALLOCATED)) continue;
+        // 2. インスタンス以外を弾く
+        if (h->type != OBJ_INSTANCE) continue;
+        // 3. 既に destroy 済みなら弾く
+        if (h->flags & GC_FLAG_FINALIZED) continue;
+
+        ObjInstance* inst = &slot->instance;
+        ObjClass* klass = (ObjClass*)inst->klass;
+        // 4. カスタム destroy 無しはスキップ
+        if (klass == NULL || !klass->has_custom_destroy) continue;
+
+        // 5. 二重実行防止のため呼ぶ前にフラグを立てる
+        h->flags |= GC_FLAG_FINALIZED;
+        vm_call_destroy(vm, inst);
+    }
 }

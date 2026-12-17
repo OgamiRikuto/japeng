@@ -1,0 +1,83 @@
+class CustomError based Error:
+    tag: String = "CUSTOM";
+
+    init: Function = [
+        arg _code: Integer = 42, msg: String = "Custom error happened.", _tag: String = "CUSTOM";
+        super.init(_code, msg);
+        tag = _tag;
+    ];
+
+    handle: Function = [
+        ("[" + tag + "] " + message).eprintln;
+        self.exit(code);
+    ];
+
+class DummyResource implements Close:
+    name: String;
+
+    init: Function = [
+        arg _name: String = "res";
+        name = _name;
+    ];
+
+    read_data: Function = [
+        ret String;
+        return "data_from_" + name;
+    ];
+
+    close: Function = [
+        ("closed:" + name).println;
+    ];
+
+class ErrorTester:
+    // 1. 基本の 2値戻り値 (ret T, Error;)
+    fetch_int: Function = [
+        arg should_fail: Boolean;
+        ret Integer, Error;
+        if (should_fail) [
+            return 0, Error(2, "fetch_int failed");
+        ];
+        return 100, null;
+    ];
+
+    // 2. 3値戻り値 (ret T1, T2, Error;)
+    fetch_pair: Function = [
+        arg should_fail: Boolean;
+        ret Integer, String, Error;
+        if (should_fail) [
+            return 0, "", Error(3, "fetch_pair failed");
+        ];
+        return 10, "ok", null;
+    ];
+
+    // 3. 単一 Error 戻り値 (ret Error;)
+    write_only: Function = [
+        arg should_fail: Boolean;
+        ret Error;
+        if (should_fail) [
+            return Error(4, "write_only failed");
+        ];
+        return null;
+    ];
+
+    // 4. サブクラス（handle オーバーライド）を返すメソッド
+    fail_custom: Function = [
+        ret Integer, Error;
+        return 0, CustomError(42, "custom boom", "ALERT");
+    ];
+
+    // 5. 組み込みサブクラス（デフォルトメッセージ解決）を返すメソッド
+    fail_builtin_default: Function = [
+        ret Integer, Error;
+        return 0, FileNotExistError();
+    ];
+
+    // 6. チェーン / with 用のリソース取得メソッド
+    open_resource: Function = [
+        arg ok: Boolean;
+        ret DummyResource, Error;
+        if (!ok) [
+            return null, Error(5, "open_resource failed");
+        ];
+        return DummyResource("fileA"), null;
+    ];

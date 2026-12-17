@@ -1,0 +1,30 @@
+// 1. 生存オブジェクトを用意
+s1: SurvivorObject = SurvivorObject("S1");
+s2: SurvivorObject = SurvivorObject("S2");
+
+// 2. 自動 GC を一時停止してから、使い捨てインスタンスを生成
+GC.disable;
+
+5.repeat [
+    arg i: Integer;
+    tmp: TrackedObject = TrackedObject(i);
+];
+
+("before_collect_destroyed:" + TrackedObject.destroyed_count.toString).println;
+GC.snapshot("Before Minor GC");
+
+// 3. Minor GC を明示実行 → 未マークのカスタム destroy 持ちがキューに積まれ、消化される
+GC.collectMinor;
+GC.snapshot("After Minor GC");
+
+("after_minor_destroyed:" + TrackedObject.destroyed_count.toString).println;
+("corrupt_count:" + TrackedObject.corrupt_count.toString).println;
+("s1_alive:" + (!s1.closed).toString).println;
+("s2_alive:" + (!s2.closed).toString).println;
+
+// 4. Full GC を明示実行 → 延命済みスロットや残りの回収も確認
+GC.collectFull;
+GC.snapshot("After Full GC");
+("after_full_destroyed:" + TrackedObject.destroyed_count.toString).println;
+
+GC.enable;

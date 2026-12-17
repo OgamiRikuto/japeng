@@ -128,6 +128,62 @@ static bool native_gc_capacity(VM* vm, uint8_t argc) {
     return true;
 }
 
+static inline int32_t clamp_size_to_i32(size_t v) {
+    return (v > (size_t)INT32_MAX) ? INT32_MAX : (int32_t)v;
+}
+
+// GC.peakBytes() -> Integer
+static bool native_gc_peak_bytes(VM* vm, uint8_t argc) {
+    (void)argc;
+    pop(vm);
+    push(vm, make_int(clamp_size_to_i32(vm->heap.peak_used_bytes)));
+    return true;
+}
+
+// GC.minorCount() -> Integer
+static bool native_gc_minor_count(VM* vm, uint8_t argc) {
+    (void)argc;
+    pop(vm);
+    push(vm, make_int(clamp_size_to_i32(vm->heap.minor_gc_count)));
+    return true;
+}
+
+// GC.fullCount() -> Integer
+static bool native_gc_full_count(VM* vm, uint8_t argc) {
+    (void)argc;
+    pop(vm);
+    push(vm, make_int(clamp_size_to_i32(vm->heap.full_gc_count)));
+    return true;
+}
+
+// GC.resetPeak() -> Void
+static bool native_gc_reset_peak(VM* vm, uint8_t argc) {
+    (void)argc;
+    pop(vm);
+    size_t cur = vm->heap.allocated_count * sizeof(Slot) + gc_calc_slab_used_bytes(&vm->heap);
+    vm->heap.peak_used_bytes = cur;
+    vm->heap.minor_gc_count = 0;
+    vm->heap.full_gc_count = 0;
+    push(vm, make_nil());
+    return true;
+}
+
+// GC.totalTimeMs() -> Float
+static bool native_gc_total_time_ms(VM* vm, uint8_t argc) {
+    (void)argc;
+    pop(vm);
+    push(vm, make_float((double)vm->heap.total_gc_ns / 1000000.0));
+    return true;
+}
+
+// GC.maxPauseMs() -> Float
+static bool native_gc_max_pause_ms(VM* vm, uint8_t argc) {
+    (void)argc;
+    pop(vm);
+    push(vm, make_float((double)vm->heap.max_gc_pause_ns / 1000000.0));
+    return true;
+}
+
 void setup_gc(VM* vm) 
 {
     Symbol* sym_gc = intern_cstr("GC");
@@ -144,6 +200,12 @@ void setup_gc(VM* vm)
     vm_define_static_native(gc_class, "usedBytes",    native_gc_used_bytes);   // 8
     vm_define_static_native(gc_class, "usedSlots",    native_gc_used_slots);   // 9
     vm_define_static_native(gc_class, "capacity",     native_gc_capacity);     // 10
+    vm_define_static_native(gc_class, "peakBytes",    native_gc_peak_bytes);   // 11
+    vm_define_static_native(gc_class, "minorCount",   native_gc_minor_count);  // 12
+    vm_define_static_native(gc_class, "fullCount",    native_gc_full_count);   // 13
+    vm_define_static_native(gc_class, "resetPeak",    native_gc_reset_peak);   // 14
+    vm_define_static_native(gc_class, "totalTimeMs",  native_gc_total_time_ms); // 15
+    vm_define_static_native(gc_class, "maxPauseMs",   native_gc_max_pause_ms);  // 16
 
     table_set(vm->globals, sym_gc, make_obj((Obj*)gc_class));
 }

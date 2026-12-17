@@ -1,0 +1,3 @@
+r: BaseResource = BaseResource("on_error");
+err: Error = Error(3, "abort");
+err.handle;

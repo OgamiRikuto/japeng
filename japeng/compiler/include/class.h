@@ -46,6 +46,7 @@ typedef struct classDef {
     Symbol* canonical_id;
     TypeInfo* type;
     bool is_interface;
+    bool has_custom_destroy;
 
     // 継承元の情報
     struct classDef* superclass;

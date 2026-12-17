@@ -9,5 +9,6 @@ typedef struct vm VM;
 
 void gc_collect_minor(VM* vm);
 void gc_collect_full(VM* vm);
+void gc_finalize_all_on_exit(VM* vm);
 
 #endif // GC_H

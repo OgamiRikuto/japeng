@@ -13,6 +13,7 @@
 // GCヘッダ用フラグ (ObjHeader.flags)
 // ---------------------------------------------------------
 #define GC_FLAG_ALLOCATED   0x80  // bit 7: 使用中スロットか
+#define GC_FLAG_FINALIZED   0x10  // bit 4: destroy 実行済みフラグ
 #define GC_FLAG_REMEMBERED  0x08  // bit 3: Remembered Set 登録済みか
 #define GC_AGE_MASK         0x06  // bit 1-2: 世代 (0〜3歳)
 #define GC_AGE_SHIFT        1

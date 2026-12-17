@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define STRING_TAG 0x57A7
+
 ObjClass* vm_new_class(Symbol* name, ObjClass* superclass) 
 {
     ObjClass* klass = (ObjClass*)malloc(sizeof(ObjClass));
@@ -69,6 +71,8 @@ ObjClass* vm_new_class(Symbol* name, ObjClass* superclass)
     klass->static_methods         = NULL;
     klass->static_method_names    = NULL;
 
+    klass->has_custom_destroy = (superclass != NULL) ? superclass->has_custom_destroy : false;
+
     klass->is_interface       = false;
     klass->interface_count    = 0;
     klass->interface_table = NULL;
@@ -95,10 +99,16 @@ uint32_t vm_define_field(ObjClass* klass, const char* name, Value default_value)
 void vm_define_native(ObjClass* klass, const char* name, NativeFn func) 
 {
     Symbol* sym = intern_cstr(name);
-
+    if (sym == sym_destroy && klass->name != sym_Object) {
+        klass->has_custom_destroy = true;
+    }
     // 既存スロットのオーバーライド
     for (uint16_t i = 0; i < klass->vtable_count; i++) {
         if (klass->vtable_names[i] == sym) {
+            if (klass->superclass == NULL || i >= klass->superclass->vtable_count ||
+                klass->vtable[i] != klass->superclass->vtable[i]) {
+                vm_free_static_value(klass->vtable[i]);
+            }
             klass->vtable[i] = make_obj((Obj*)new_native(func, sym));
             return;
         }
@@ -124,6 +134,7 @@ void vm_define_static_native(ObjClass* klass, const char* name, NativeFn func)
     // 既存スロットの上書き
     for (uint16_t i = 0; i < klass->static_method_count; i++) {
         if (klass->static_method_names[i] == sym) {
+            vm_free_static_value(klass->static_methods[i]);
             klass->static_methods[i] = make_obj((Obj*)new_native(func, sym));
             return;
         }
@@ -195,6 +206,69 @@ void vm_free_class(ObjClass* klass)
     free(klass);
 }
 
+void vm_free_all_classes(ObjClass** classes, int count)
+{
+    // パス 1: 全クラスの vtable が生きているうちに、各クラス固有の値だけを解放
+    for (int c = 0; c < count; c++) {
+        ObjClass* klass = classes[c];
+        if (klass == NULL) continue;
+
+        if (klass->default_values != NULL) {
+            for (uint32_t i = 0; i < klass->field_count; i++) {
+                if (klass->superclass == NULL || i >= klass->superclass->field_count ||
+                    klass->default_values[i] != klass->superclass->default_values[i]) {
+                    vm_free_static_value(klass->default_values[i]);
+                }
+            }
+        }
+        if (klass->static_fields != NULL) {
+            for (uint32_t i = 0; i < klass->static_field_count; i++) {
+                vm_free_static_value(klass->static_fields[i]);
+            }
+        }
+        if (klass->vtable != NULL) {
+            for (uint16_t i = 0; i < klass->vtable_count; i++) {
+                if (klass->superclass == NULL || i >= klass->superclass->vtable_count ||
+                    klass->vtable[i] != klass->superclass->vtable[i]) {
+                    vm_free_static_value(klass->vtable[i]);
+                }
+            }
+        }
+        if (klass->static_methods != NULL) {
+            for (uint16_t i = 0; i < klass->static_method_count; i++) {
+                vm_free_static_value(klass->static_methods[i]);
+            }
+        }
+    }
+
+    // パス 2: 全クラスの配列と本体を解放
+    for (int c = 0; c < count; c++) {
+        ObjClass* klass = classes[c];
+        if (klass == NULL) continue;
+
+        free(klass->default_values);
+        free(klass->field_names);
+        free(klass->delegate_cids);
+        free(klass->static_fields);
+        free(klass->static_field_names);
+        free(klass->vtable);
+        free(klass->vtable_names);
+        free(klass->static_methods);
+        free(klass->static_method_names);
+
+        if (klass->interface_table != NULL) {
+            uint16_t cap = (klass->interface_capacity > 0)
+                           ? klass->interface_capacity
+                           : klass->interface_count;
+            for (uint16_t i = 0; i < cap; i++) {
+                free(klass->interface_table[i].vtable_slots);
+            }
+            free(klass->interface_table);
+        }
+        free(klass);
+    }
+}
+
 // =============================================================================
 // 不滅定数 (GC管理外 malloc, flags = 0) の生成と解放
 // =============================================================================
@@ -202,6 +276,7 @@ ObjString* new_static_string(const char* chars, size_t length) {
     ObjString* str = (ObjString*)calloc(1, sizeof(ObjString));
     str->header.type = OBJ_STRING;
     str->header.flags = 0;
+    str->header.unused = STRING_TAG;
     str->length = (uint32_t)length;
 
     if (length <= SSO_MAX_LEN) {
@@ -228,6 +303,7 @@ void vm_free_static_value(Value val)
 
     switch (obj->type) {
         case OBJ_STRING: {
+            if (header->unused != STRING_TAG) break;
             ObjString* str = (ObjString*)obj;
             if (str->length > SSO_MAX_LEN && str->as.heap.ptr != NULL) {
                 free(str->as.heap.ptr);
@@ -264,6 +340,10 @@ void vm_free_static_value(Value val)
             break;
         }
         case OBJ_CALL_SITE: {
+            free(obj);
+            break;
+        }
+        case OBJ_NATIVE: {
             free(obj);
             break;
         }

@@ -207,6 +207,7 @@ ClassDef* new_class(Symbol* name, TypeInfo* type,
     klass->name = name;
     klass->canonical_id = NULL;
     klass->type = type;
+    klass->has_custom_destroy = false;
     klass->is_interface = false;
     klass->superclass = superclass;
     klass->superclass_type = superclass_type;

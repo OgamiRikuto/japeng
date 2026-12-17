@@ -1,0 +1,49 @@
+class PayloadNode:
+    num: Integer;
+
+    init: Function = [
+        arg n: Integer;
+        num = n;
+    ];
+
+class TrackedObject:
+    static destroyed_count: Integer = 0;
+    static corrupt_count: Integer = 0;
+    tag: String;
+    node: PayloadNode;
+
+    init: Function = [
+        arg idx: Integer;
+        tag = "EXTERNAL_SLAB_STRING_PAYLOAD_" + idx.toString;
+        node = PayloadNode(idx);
+    ];
+
+    destroy: Function = [
+        if (tag.length < 25 or node == null) [
+            corrupt_count += 1;
+        ];
+        tmp_msg: String = "cleanup:" + tag;
+        tmp_list: List<Integer> = L[1, 2, 3];
+        if (tmp_msg.length == 0 or tmp_list.length != 3) [
+            corrupt_count += 1;
+        ];
+        destroyed_count += 1;
+    ];
+
+class SurvivorObject:
+    name: String;
+    closed: Boolean = false;
+
+    init: Function = [
+        arg _name: String;
+        name = _name;
+    ];
+
+    destroy: Function = [
+        if (!closed) [
+            closed = true;
+            ("survivor_destroyed:" + name).println;
+        ] else [
+            ("DOUBLE_DESTROY:" + name).println;
+        ];
+    ];

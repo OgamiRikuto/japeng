@@ -6,6 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+static inline void update_peak_bytes(GCHeap* heap) {
+    size_t used = heap->allocated_count * sizeof(Slot) + gc_calc_slab_used_bytes(heap);
+    if (used > heap->peak_used_bytes) {
+        heap->peak_used_bytes = used;
+    }
+}
+
 bool gc_heap_expand(GCHeap* heap) {
     if (heap->chunk_count >= heap->chunk_capacity) {
         size_t new_cap = heap->chunk_capacity == 0 ? 8 : heap->chunk_capacity * 2;
@@ -82,6 +89,9 @@ void gc_heap_init(GCHeap* heap, size_t slot_capacity) {
     heap->temp_roots = NULL;
     heap->temp_root_count = 0;
     heap->temp_root_capacity = 0;
+    heap->finalize_queue = NULL;
+    heap->finalize_count = 0;
+    heap->finalize_capacity = 0;
     heap->owner_vm = NULL;
     heap->gc_enabled = true;
     heap->in_gc = false;
@@ -101,6 +111,7 @@ void gc_heap_destroy(GCHeap* heap) {
     free(heap->young_slots);
     free(heap->remembered_set);
     free(heap->temp_roots);
+    free(heap->finalize_queue);
 }
 
 Slot* gc_alloc_slot(GCHeap* heap, ObjType type) {
@@ -157,6 +168,7 @@ Slot* gc_alloc_slot(GCHeap* heap, ObjType type) {
     slot->header.slot_idx = slot_idx;
     heap->allocated_count++;
     heap->young_slots[heap->young_count++] = slot_idx;
+    update_peak_bytes(heap);
 
     return slot;
 }
@@ -226,6 +238,7 @@ ObjInstance* gc_new_instance(GCHeap* heap, ObjClass* klass) {
         inst->fields = NULL;
     }
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)inst);
+    update_peak_bytes(heap);
     return inst;
 }
 
@@ -246,6 +259,7 @@ ObjString* gc_new_string(GCHeap* heap, const char* chars, size_t length) {
         str->as.heap.ptr[length] = '\0';
     }
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)slot);
+    update_peak_bytes(heap);
     return str;
 }
 
@@ -257,6 +271,7 @@ ObjList* gc_new_list(GCHeap* heap, uint32_t initial_capacity) {
     list->capacity = (initial_capacity < 8) ? 8 : initial_capacity;
     list->elements = (Value*)slab_alloc(&heap->slab, sizeof(Value) * list->capacity);
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)list);
+    update_peak_bytes(heap);
     return list;
 }
 
@@ -272,6 +287,7 @@ void gc_list_grow(GCHeap* heap, ObjList* list) {
         }
         list->elements = new_elems;
         list->capacity = new_cap;
+        update_peak_bytes(heap);
     }
 }
 
@@ -291,6 +307,7 @@ ObjClosure* gc_new_closure(GCHeap* heap, void* function, uint32_t capture_count)
         closure->captures = NULL;
     }
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)closure);
+    update_peak_bytes(heap);
     return closure;
 }
 
@@ -305,6 +322,7 @@ ObjBigInt* gc_new_bigint(GCHeap* heap, uint32_t init_capacity) {
     bi->sign = true;
     bi->digits = (uint32_t*)slab_alloc(&heap->slab, sizeof(uint32_t) * init_capacity);
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)slot);
+    update_peak_bytes(heap);
     return bi;
 }
 
@@ -318,6 +336,7 @@ ObjDecimal* gc_new_decimal(GCHeap* heap, ObjBigInt* mantissa, int32_t scale) {
     dec->mantissa = mantissa;
     dec->scale = (scale < 0) ? 0 : scale;
     gc_debug_log_alloc((VM*)heap->owner_vm, (Slot*)dec);
+    update_peak_bytes(heap);
     return dec;
 }
 
@@ -332,4 +351,21 @@ void gc_temp_roots_grow(GCHeap* heap) {
     }
     heap->temp_roots = new_roots;
     heap->temp_root_capacity = new_cap;
+}
+
+void gc_push_finalizer(GCHeap* heap, ObjInstance* inst) {
+    if (heap == NULL || inst == NULL) return;
+    if (heap->finalize_count >= heap->finalize_capacity) {
+        int new_cap = (heap->finalize_capacity == 0) ? 64 : heap->finalize_capacity * 2;
+        ObjInstance** new_queue = (ObjInstance**)realloc(
+            heap->finalize_queue, sizeof(ObjInstance*) * (size_t)new_cap
+        );
+        if (!new_queue) {
+            fprintf(stderr, "Fatal: out of memory growing GC finalize_queue.\n");
+            abort();
+        }
+        heap->finalize_queue = new_queue;
+        heap->finalize_capacity = new_cap;
+    }
+    heap->finalize_queue[heap->finalize_count++] = inst;
 }

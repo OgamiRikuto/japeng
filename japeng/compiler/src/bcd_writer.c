@@ -369,6 +369,8 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
     }
     uint8_t is_iface = klass->is_interface ? 1 : 0;
     fwrite(&is_iface, sizeof(uint8_t), 1, fp);
+    uint8_t has_destroy = klass->has_custom_destroy ? 1 : 0;
+    fwrite(&has_destroy, sizeof(uint8_t), 1, fp);
 
     uint16_t iface_cnt = (uint16_t)klass->interface_count;
     fwrite(&iface_cnt, sizeof(uint16_t), 1, fp);
@@ -421,6 +423,8 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
 
     uint8_t is_iface_flag = klass->is_interface ? 1 : 0;
     fwrite(&is_iface_flag, sizeof(uint8_t), 1, fp);
+    uint8_t has_destroy_flag = klass->has_custom_destroy ? 1 : 0;
+    fwrite(&has_destroy_flag, sizeof(uint8_t), 1, fp);
 
     write_type_info(fp, klass->type, &pool);
     write_type_info(fp, super_type_to_write, &pool);

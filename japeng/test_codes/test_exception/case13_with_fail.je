@@ -1,0 +1,6 @@
+t: ErrorTester = ErrorTester();
+with (t.open_resource(false)) [
+    arg r: DummyResource;
+    "unreachable inside with".println;
+];
+"unreachable after with".println;

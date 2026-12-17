@@ -1,0 +1,5 @@
+t: ErrorTester = ErrorTester();
+v, err: Auto = t.fetch_int(false);
+if (err == null) [
+    v.println;
+];

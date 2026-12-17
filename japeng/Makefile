@@ -16,7 +16,7 @@ CFLAGS   = -Wall -O3 -flto -g \
 LDFLAGS  = -Wall -O3 -flto
 LD       = clang
 
-# CFLAGS  = -Wall -O1 -g -fno-omit-frame-pointer -fsanitize=address \
+# CFLAGS  = -Wall -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
 #           -DGL_SILENCE_DEPRECATION \
 #           $(GLFW_INC) \
 #           -Icommon/include \
@@ -25,7 +25,18 @@ LD       = clang
 #           -Icompiler/parser/src \
 #           -Icompiler/src \
 #           -Ivm/include
-# LDFLAGS = -Wall -O1 -g -fsanitize=address
+# LDFLAGS = -Wall -O1 -g -fsanitize=address,undefined
+
+# CFLAGS  = -Wall -O0 -g\
+#           -DGL_SILENCE_DEPRECATION \
+#           $(GLFW_INC) \
+#           -Icommon/include \
+#           -Icompiler/include \
+#           -Icompiler/parser/include \
+#           -Icompiler/parser/src \
+#           -Icompiler/src \
+#           -Ivm/include
+# LDFLAGS = -Wall -O0 -g
 
 # 生成するバイナリ
 TARGET_COMPILER = jpenc         # コンパイラ本体

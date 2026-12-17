@@ -1376,13 +1376,27 @@ void compile_class_body(Compiler* c, ASTNode* node)
             add_method_type(klass, sym_init, init_type);
             add_or_override_vtable_slot(klass, sym_init, make_obj((Obj*)def_init));
         }
-    
-        if (!find_method(klass, sym_destroy, &dummy) && !find_method_type(klass, sym_destroy)) {
-            ObjFunction* def_destroy = create_default_destroy_function(c, klass);
-            add_method(klass, sym_destroy, make_obj((Obj*)def_destroy));
-            TypeInfo* destroy_type = new_func_type_info(0, NULL, 0, NULL);
-            add_method_type(klass, sym_destroy, destroy_type);
-            add_or_override_vtable_slot(klass, sym_destroy, make_obj((Obj*)def_destroy));
+        
+        bool has_own_destroy = (klass->methods != NULL && table_get(klass->methods, sym_destroy, &dummy));
+        if (!has_own_destroy) {
+            if (!find_method(klass, sym_destroy, &dummy) && !find_method_type(klass, sym_destroy)) {
+                ObjFunction* def_destroy = create_default_destroy_function(c, klass);
+                add_method(klass, sym_destroy, make_obj((Obj*)def_destroy));
+                TypeInfo* destroy_type = new_func_type_info(0, NULL, 0, NULL);
+                add_method_type(klass, sym_destroy, destroy_type);
+                add_or_override_vtable_slot(klass, sym_destroy, make_obj((Obj*)def_destroy));
+            }
+            klass->has_custom_destroy = (klass->superclass != NULL && klass->superclass->has_custom_destroy);
+        } else {
+            klass->has_custom_destroy = true;
+        }
+    } else if (!klass->is_interface) {
+        if (klass->name == sym_Object) {
+            klass->has_custom_destroy = false;
+        } else {
+            Value dummy;
+            bool own_destroy = (klass->methods != NULL && table_get(klass->methods, sym_destroy, &dummy));
+            klass->has_custom_destroy = own_destroy || (klass->superclass != NULL && klass->superclass->has_custom_destroy);
         }
     }
 

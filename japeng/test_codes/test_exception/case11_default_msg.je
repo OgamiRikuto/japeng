@@ -1,0 +1,3 @@
+t: ErrorTester = ErrorTester();
+v: Integer = t.fail_builtin_default;
+"unreachable".println;

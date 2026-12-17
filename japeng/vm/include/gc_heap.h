@@ -27,12 +27,23 @@ typedef struct {
     ObjHeader**     temp_roots;
     int            temp_root_count;
     int            temp_root_capacity;
+
+    ObjInstance**  finalize_queue;
+    int            finalize_count;
+    int            finalize_capacity;
+    
     void*          owner_vm;
 
     size_t         next_gc;          // 次のGC発火ライン (スロット数)
     bool           gc_enabled;       // true: 自動GC有効 / false: 停止中
     bool           in_gc;            // GC実行中の再入防止ガード
     bool           force_full_gc;    // Remembered Set溢れ時の次回Full GC強制フラグ
+
+    size_t         peak_used_bytes;  // 起動(またはresetPeak)からの最大使用バイト数
+    size_t         minor_gc_count;   // Minor GC 累計回数
+    size_t         full_gc_count;    // Full GC 累計回数
+    uint64_t       total_gc_ns;      // GCに費やした累計時間 (ナノ秒)
+    uint64_t       max_gc_pause_ns;  // 1回あたりの最大停止時間 (ナノ秒)
 } GCHeap;
 
 void         gc_heap_init(GCHeap* heap, size_t slot_capacity);
@@ -67,6 +78,7 @@ static inline bool is_in_dynamic_heap(const GCHeap* heap, const void* ptr) {
 }
 
 void gc_temp_roots_grow(GCHeap* heap);
+void gc_push_finalizer(GCHeap* heap, ObjInstance* inst);
 
 static inline void gc_push_temp_root(GCHeap* heap, void* ptr) {
     if (ptr == NULL) return;

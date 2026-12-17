@@ -294,8 +294,11 @@ static ObjClass* vm_load_class_bcd_impl(VM* vm, const char* bcd_path, Symbol* ca
     }
 
     uint8_t is_iface = 0;
+    uint8_t has_destroy = 0;
     fread(&is_iface, sizeof(uint8_t), 1, fp);
+    fread(&has_destroy, sizeof(uint8_t), 1, fp);
     klass->is_interface = (is_iface != 0);
+    klass->has_custom_destroy = (has_destroy != 0) || (superclass != NULL && superclass->has_custom_destroy);
 
     uint16_t iface_cnt = 0;
     fread(&iface_cnt, sizeof(uint16_t), 1, fp);

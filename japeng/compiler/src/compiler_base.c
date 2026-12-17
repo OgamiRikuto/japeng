@@ -139,12 +139,32 @@ static Symbol* get_binary_op_from_compound(Symbol* comp_op)
     return NULL;
 }
 
-// 複合代入のコード生成 (ローカル変数 or selfのフィールド)
+static bool emit_static_compound_assign(Compiler* c, ASTNode* node, Symbol* msg,
+                                        ClassDef* klass, int static_idx)
+{
+    TypeInfo* lhs_type = klass->static_field_infos[static_idx].type;
+    Symbol* global_sym = klass->canonical_id ? klass->canonical_id : klass->name;
+    uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
+
+    emit_inst(c, OP_GET_GLOBAL, class_sym_idx); // OP_SET_STATIC 用
+    emit_inst(c, OP_GET_GLOBAL, class_sym_idx); // OP_GET_STATIC 用
+    emit_inst(c, OP_GET_STATIC, (uint32_t)static_idx);
+
+    TypeInfo* rhs_type = compile_expression(c, node->send.args);
+    check_compound_type(c, node, msg, lhs_type, rhs_type);
+
+    Opcode actual_op = resolve_actual_op(msg, lhs_type);
+    emit_inst(c, actual_op, 0);
+    emit_inst(c, OP_SET_STATIC, (uint32_t)static_idx);
+    emit_inst(c, OP_POP, 0);
+    return true;
+}
+
+// 複合代入のコード生成 (ローカル変数 / staticフィールド / selfのフィールド)
 bool compile_compound_assignment(Compiler* c, ASTNode* node) 
 {
     Symbol* msg = node->send.message->identifier.name;
 
-    // ★ 判定関数を呼び出す
     if (!is_compound_operator(msg)) {
         return false;
     }
@@ -160,6 +180,16 @@ bool compile_compound_assignment(Compiler* c, ASTNode* node)
         if (rec_name == sym_self) {
             name = target->send.message->identifier.name;
             is_explicit_self = true;
+        } else {
+            // クラス名明示の static フィールド複合代入 (例: TrackedObject.destroyed_count += 1;)
+            ClassDef* target_class = resolve_class(c, rec_name);
+            if (target_class != NULL) {
+                Symbol* field_name = target->send.message->identifier.name;
+                int static_idx = find_static_field_index(target_class, field_name);
+                if (static_idx != -1) {
+                    return emit_static_compound_assign(c, node, msg, target_class, static_idx);
+                }
+            }
         }
     }
 
@@ -167,15 +197,12 @@ bool compile_compound_assignment(Compiler* c, ASTNode* node)
         Symbol* bin_op = get_binary_op_from_compound(msg);
         if (bin_op == NULL) return false;
 
-        // 右辺式: target[i] | shiftedMinoRow
         ASTNode* op_node  = create_identifier_node(bin_op);
         ASTNode* rhs_expr = create_send_node(target, op_node, node->send.args);
 
-        // 代入式: target[i] is rhs_expr
         ASTNode* assign_node = create_send_node(target, create_identifier_node(sym_assign), rhs_expr);
         assign_node->loc = node->loc;
 
-        // 既存の代入コンパイル (ケース 4: 添字代入) へ流す
         TypeInfo* res = compile_assignment(c, assign_node);
         return res != NULL && res->name != sym_Poison;
     }
@@ -221,11 +248,23 @@ bool compile_compound_assignment(Compiler* c, ASTNode* node)
     }
 
     // -----------------------------------------------------
-    // パターン 3: フィールド変数 (self)
+    // パターン 3: クラスフィールド (static / インスタンス)
     // -----------------------------------------------------
     if (c->current_class != NULL) {
+        if (!is_explicit_self) {
+            int static_idx = find_static_field_index(c->current_class, name);
+            if (static_idx != -1) {
+                return emit_static_compound_assign(c, node, msg, c->current_class, static_idx);
+            }
+        }
+
         int field_idx = find_field_index(c->current_class, name);
         if (field_idx != -1) {
+            if (c->is_static_method) {
+                error_compile(node, ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
+                return false;
+            }
+
             TypeInfo* lhs_type = c->current_class->field_infos[field_idx].type;
 
             emit_load_self(c);
@@ -811,14 +850,15 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
     if (node->send.receiver->kind == AST_SEND) {
         ASTNode* lhs_send = node->send.receiver;
         if (lhs_send->send.receiver->kind == AST_IDENTIFIER) {
-            Symbol* rec_name = lhs_send->send.receiver->identifier.name;
+            Symbol* rec_name   = lhs_send->send.receiver->identifier.name;
+            Symbol* field_name = lhs_send->send.message->identifier.name;
+
             if (rec_name == sym_self) {
                 if (c->is_static_method) {
                     error_compile(node, ERR_CANNOT_ACCESS_FIELD_ON_CLASS);
                     return new_type_info(sym_Poison, 0);
                 }
 
-                Symbol* field_name = lhs_send->send.message->identifier.name;
                 if (c->current_class != NULL) {
                     int field_idx = find_field_index(c->current_class, field_name);
                     if (field_idx != -1) {
@@ -840,6 +880,35 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                         }
 
                         emit_inst(c, OP_SET_FIELD, (uint32_t)field_idx);
+                        emit_inst(c, OP_POP, 0);
+                        return f_info.type;
+                    }
+                }
+            } else {
+                // クラス名明示の static フィールド代入 (例: TrackedObject.destroyed_count = 0;)
+                ClassDef* target_class = resolve_class(c, rec_name);
+                if (target_class != NULL) {
+                    int static_idx = find_static_field_index(target_class, field_name);
+                    if (static_idx != -1) {
+                        FieldInfo f_info = target_class->static_field_infos[static_idx];
+                        Symbol* global_sym = target_class->canonical_id ? target_class->canonical_id : target_class->name;
+                        uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
+                        emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
+
+                        bool saved_multi = c->allow_multi_return;
+                        bool saved_rhs   = c->in_assign_rhs;
+                        c->allow_multi_return = false;
+                        c->in_assign_rhs      = true;
+                        TypeInfo* val_type = compile_expression(c, node->send.args);
+                        c->allow_multi_return = saved_multi;
+                        c->in_assign_rhs      = saved_rhs;
+                        if (!is_assignable(c, f_info.type, val_type)) {
+                            error_compile(node->send.args, ERR_ASSIGN_TYPE_MISMATCH,
+                                          type_to_string(val_type), field_name->chars, type_to_string(f_info.type));
+                            return new_type_info(sym_Poison, 0);
+                        }
+
+                        emit_inst(c, OP_SET_STATIC, (uint32_t)static_idx);
                         emit_inst(c, OP_POP, 0);
                         return f_info.type;
                     }

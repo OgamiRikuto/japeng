@@ -1,0 +1,6 @@
+t: ErrorTester = ErrorTester();
+t.write_only(false);
+"after ok".println;
+
+t.write_only(true);
+"unreachable".println;

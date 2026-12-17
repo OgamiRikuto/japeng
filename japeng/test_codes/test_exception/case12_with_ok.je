@@ -1,0 +1,5 @@
+t: ErrorTester = ErrorTester();
+with (t.open_resource(true)) [
+    arg r: DummyResource;
+    r.read_data.println;
+];

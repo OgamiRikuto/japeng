@@ -159,8 +159,9 @@ int main(int argc, char** argv) {
     int exit_code = vm.exit_code;
 
     // --- 共通クリーンアップ経路 ---
+    gc_finalize_all_on_exit(&vm);
+    vm_free_static_chunk(&main_chunk);
     free_vm(&vm);
-    free_chunk(&main_chunk);
     free_symbol_pool();
 
     return exit_code;

@@ -1,0 +1,5 @@
+t: ErrorTester = ErrorTester();
+t.open_resource(true).read_data.println;
+
+t.open_resource(false).read_data.println;
+"unreachable".println;

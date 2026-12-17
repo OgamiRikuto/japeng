@@ -1,0 +1,13 @@
+t: ErrorTester = ErrorTester();
+v: Integer = 0;
+err: Error = null;
+
+v, err = t.fetch_int(true);
+if (err != null) [
+    err.message.println;
+];
+
+err = t.write_only(false);
+if (err == null) [
+    "write ok".println;
+];
