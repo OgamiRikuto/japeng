@@ -193,9 +193,7 @@ void gc_remember_add(GCHeap* heap, ObjHeader* parent) {
     heap->remembered_set[heap->remembered_count++] = parent;
 }
 
-void gc_write_barrier(GCHeap* heap, void* parent_ptr, Value child_val) {
-    if (!is_obj(child_val)) return;
-
+void gc_write_barrier_slow(GCHeap* heap, void* parent_ptr, Value child_val) {
     void* child_ptr = as_obj(child_val);
     if (!is_in_dynamic_heap(heap, parent_ptr) || !is_in_dynamic_heap(heap, child_ptr)) {
         return;

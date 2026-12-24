@@ -29,5 +29,8 @@ ObjCallSite* new_call_site(Symbol* interface_name, Symbol* canonical_id, uint16_
     cs->interface_name = interface_name;
     cs->canonical_id = canonical_id;
     cs->method_index = method_index;
+    cs->cached_klass = NULL;
+    cs->cached_slot = 0xFFFF;
     return cs;
 }
+

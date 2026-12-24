@@ -16,6 +16,10 @@ static bool native_gc_collect(VM* vm, uint8_t argc) {
         gc_collect_full(vm);
         vm->heap.in_gc = false;
     }
+    if (!vm->heap.in_gc && !vm->draining_finalizers && vm->heap.finalize_count > 0) {
+        vm_drain_finalizers(vm);
+        if (vm->should_exit) return false;
+    }
 
     push(vm, make_nil());
     return true;
@@ -31,6 +35,10 @@ static bool native_gc_collect_minor(VM* vm, uint8_t argc) {
         gc_collect_minor(vm);
         vm->heap.in_gc = false;
     }
+    if (!vm->heap.in_gc && !vm->draining_finalizers && vm->heap.finalize_count > 0) {
+        vm_drain_finalizers(vm);
+        if (vm->should_exit) return false;
+    }
 
     push(vm, make_nil());
     return true;
@@ -45,6 +53,10 @@ static bool native_gc_collect_full(VM* vm, uint8_t argc) {
         vm->heap.in_gc = true;
         gc_collect_full(vm);
         vm->heap.in_gc = false;
+    }
+    if (!vm->heap.in_gc && !vm->draining_finalizers && vm->heap.finalize_count > 0) {
+        vm_drain_finalizers(vm);
+        if (vm->should_exit) return false;
     }
 
     push(vm, make_nil());

@@ -53,6 +53,8 @@ typedef struct {
     Symbol*  interface_name; // 呼び出し対象インターフェース名
     Symbol*  canonical_id;
     uint16_t method_index;   // インターフェース内でのメソッド番号
+    void*    cached_klass;   // OP_IMPL_SEND: 前回のレシーバクラス / OP_SUPER_CALL: 解決済み親クラス
+    uint16_t cached_slot;    // OP_IMPL_SEND: 解決済みの実 vtable スロット番号
 } ObjCallSite;
 
 static inline ObjType obj_type(Value value) {

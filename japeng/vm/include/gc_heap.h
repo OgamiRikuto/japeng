@@ -51,7 +51,12 @@ void         gc_heap_destroy(GCHeap* heap);
 bool         gc_heap_expand(GCHeap* heap);
 Slot*        gc_alloc_slot(GCHeap* heap, ObjType type);
 void         gc_remember_add(GCHeap* heap, ObjHeader* parent);
-void         gc_write_barrier(GCHeap* heap, void* parent_ptr, Value child_val);
+void gc_write_barrier_slow(GCHeap* heap, void* parent_ptr, Value child_val);
+
+static inline void gc_write_barrier(GCHeap* heap, void* parent_ptr, Value child_val) {
+    if (!is_obj(child_val)) return;
+    gc_write_barrier_slow(heap, parent_ptr, child_val);
+}
 
 // 各オブジェクトのファクトリ
 ObjInstance* gc_new_instance(GCHeap* heap, ObjClass* klass);
