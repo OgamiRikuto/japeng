@@ -426,6 +426,9 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
     uint8_t has_destroy_flag = klass->has_custom_destroy ? 1 : 0;
     fwrite(&has_destroy_flag, sizeof(uint8_t), 1, fp);
 
+    uint8_t enum_flags = (klass->is_enum ? 0x01 : 0) | (klass->is_native_enum ? 0x02 : 0);
+    fwrite(&enum_flags, sizeof(uint8_t), 1, fp);
+
     write_type_info(fp, klass->type, &pool);
     write_type_info(fp, super_type_to_write, &pool);
 
@@ -485,6 +488,12 @@ bool write_class_bcd(const char* base_dir, ClassDef* klass, const char* source_f
 
         TypeInfo* mt = find_method_type(klass, smname);
         write_type_info(fp, mt, &pool);
+    }
+
+    if (klass->is_enum) {
+        for (int i = 0; i < klass->static_field_count; i++) {
+            write_value(fp, klass->static_default_values[i], &pool);
+        }
     }
 
     long type_section_end = ftell(fp);

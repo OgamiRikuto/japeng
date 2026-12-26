@@ -346,6 +346,14 @@ static const char* const error_table[ERR_COUNT][LANG_COUNT] = {
         [LANG_EN] = "Cannot infer type parameter '%1$s' for generic function '%2$s'; specify type arguments explicitly.",
         [LANG_JA] = "ジェネリック関数 '%2$s' の型パラメータ '%1$s' を推論できません。型引数を明示してください。"
     },
+    [ERR_CANNOT_INSTANTIATE_ENUM] = {
+        [LANG_EN] = "Cannot instantiate enum '%s'.",
+        [LANG_JA] = "列挙型 '%s' をインスタンス化することはできません。"
+    },
+    [ERR_ENUM_MEMBER_NOT_FOUND] = {
+        [LANG_EN] = "Enum '%1$s' has no member named '%2$s'.",
+        [LANG_JA] = "列挙型 '%1$s' にメンバ '%2$s' は存在しません。"
+    },
 
     // // --- 実行時エラー ---
     // [ERR_UNDEFINED_GLOBAL] = {

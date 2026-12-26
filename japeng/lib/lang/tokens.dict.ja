@@ -13,6 +13,8 @@ STATIC: 静的な
 IMPORT: 導入
 AS: アズ
 ELLIPSIS: ・・・
+ENUM: 列挙型
+NATIVE: ネイティブ
 COMMA: '、'
 DOT: '・'
 COLON: ':'

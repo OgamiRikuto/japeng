@@ -25,6 +25,7 @@ typedef enum {
     AST_CONSTRUCT,
     AST_IMPORT,
     AST_LIST_LITERAL,
+    AST_ENUM_DEF,
     AST_UNARY,
 } ASTNodeType;
 
@@ -40,6 +41,12 @@ typedef enum {
     TOKEN_NULL,
     TOKEN_MAX
 } LiteralKind;
+
+typedef struct {
+    Symbol* name;
+    int32_t value;
+    bool has_explicit_value;
+} EnumMember;
 
 typedef struct ASTNode ASTNode;
 
@@ -140,6 +147,13 @@ struct ASTNode {
             Symbol* op;
             ASTNode* operand;
         } unary;
+
+        struct {
+            ASTNode* name;
+            bool is_native;
+            EnumMember* members;
+            int member_count;
+        } enum_def;
     };
 };
 
@@ -161,6 +175,7 @@ ASTNode* create_construct_node(ASTNode* class_node, ASTNode* args);
 ASTNode* create_import_node(Symbol* path, ASTNode* name, ASTNode* alias);
 ASTNode* create_list_literal_node(ASTNode* elements);
 ASTNode* create_unary_node(Symbol* op, ASTNode* operand);
+ASTNode* create_enumdef_node(ASTNode* name, bool is_native, EnumMember* members, int member_count);
 
 ASTNode* fix_precedence(ASTNode* node);
 ASTNode* fold_constants(ASTNode* node);

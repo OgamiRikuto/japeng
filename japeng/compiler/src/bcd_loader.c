@@ -112,6 +112,8 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
     uint8_t has_destroy = 0;
     fread(&is_iface, sizeof(uint8_t), 1, fp);
     fread(&has_destroy, sizeof(uint8_t), 1, fp);
+    uint8_t enum_flags = 0;
+    fread(&enum_flags, sizeof(uint8_t), 1, fp);
 
     // ① クラス型
     TypeInfo* class_type = read_type_info(fp, pool);
@@ -126,6 +128,8 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
     klass->canonical_id = class_type->canonical_id;
     klass->is_interface = (is_iface != 0);
     klass->has_custom_destroy = (has_destroy != 0) || (superclass != NULL && superclass->has_custom_destroy);
+    klass->is_enum        = (enum_flags & 0x01) != 0;
+    klass->is_native_enum = (enum_flags & 0x02) != 0;
 
     // 先にグローバル台帳へ仮登録（相互参照・再帰ロード防止）
     if (klass->canonical_id != NULL) {
@@ -224,6 +228,17 @@ ClassDef* load_class_type_from_bcd(Compiler* c, const char* bcd_path)
                 add_method_type(klass, smname, sm_type);
             }
             add_static_method(klass, smname, make_nil());
+        }
+    }
+
+    if (klass->is_enum && klass->static_default_values != NULL) {
+        for (int i = 0; i < klass->static_field_count; i++) {
+            uint8_t tag = 0;
+            if (fread(&tag, sizeof(uint8_t), 1, fp) == 1 && tag == BCD_VAL_INT) {
+                int32_t val = 0;
+                fread(&val, sizeof(int32_t), 1, fp);
+                klass->static_default_values[i] = make_int(val);
+            }
         }
     }
 

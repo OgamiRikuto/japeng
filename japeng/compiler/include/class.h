@@ -92,6 +92,9 @@ typedef struct classDef {
     Symbol** static_method_names;        // メソッド名配列
     Table* static_method_indexes;        // メソッド名 -> スロット番号 (int) の逆引きマップ
 
+    bool is_enum;
+    bool is_native_enum;
+
     ClassState state;
 } ClassDef;
 

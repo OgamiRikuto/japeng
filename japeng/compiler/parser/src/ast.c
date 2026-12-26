@@ -180,3 +180,13 @@ ASTNode* create_unary_node(Symbol* op, ASTNode* operand)
     node->unary.operand = operand;
     return node;
 }
+
+ASTNode* create_enumdef_node(ASTNode* name, bool is_native, EnumMember* members, int member_count) 
+{
+    ASTNode* node = alloc_node(AST_ENUM_DEF);
+    node->enum_def.name         = name;
+    node->enum_def.is_native    = is_native;
+    node->enum_def.members      = members;
+    node->enum_def.member_count = member_count;
+    return node;
+}

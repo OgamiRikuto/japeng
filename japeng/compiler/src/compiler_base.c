@@ -316,12 +316,16 @@ void compile_var_decl(Compiler* c, ASTNode* node)
             emit_constant(c, make_nil());
         } else {
             ClassDef* resolved_k = resolve_class(c, type_name);
-            Symbol* global_sym = (resolved_k && resolved_k->canonical_id)
-                                 ? resolved_k->canonical_id
-                                 : type_name;
-            uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
-            emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
-            emit_inst(c, OP_NEW_INSTANCE, 0);
+            if (resolved_k != NULL && resolved_k->is_enum) {
+                emit_constant(c, make_int(0));
+            } else {
+                Symbol* global_sym = (resolved_k && resolved_k->canonical_id)
+                                     ? resolved_k->canonical_id
+                                     : type_name;
+                uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
+                emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
+                emit_inst(c, OP_NEW_INSTANCE, 0);
+            }
         }
         emit_inst(c, OP_SET_LOCAL, (uint32_t)slot);
     }
@@ -741,6 +745,33 @@ TypeInfo* compile_assignment(Compiler* c, ASTNode* node)
                                         : resolve_class(c, type_name);
         if (klass == NULL) {
             error_compile(decl, ERR_CLASS_NOT_REGISTERED, type_name->chars);
+            return new_type_info(sym_Poison, 0);
+        }
+
+        if (klass->is_enum) {
+            ASTNode* args[16];
+            int actual_argc = 0;
+            if (node->send.args != NULL) {
+                collect_args(node->send.args, args, &actual_argc, 16);
+            }
+            if (actual_argc == 1) {
+                bool saved_multi = c->allow_multi_return;
+                bool saved_rhs   = c->in_assign_rhs;
+                c->allow_multi_return = false;
+                c->in_assign_rhs      = true;
+                TypeInfo* actual_type = compile_expression(c, args[0]);
+                c->allow_multi_return = saved_multi;
+                c->in_assign_rhs      = saved_rhs;
+
+                if (!is_assignable(c, declared_type, actual_type)) {
+                    error_compile(args[0], ERR_ASSIGN_TYPE_MISMATCH,
+                                  type_to_string(actual_type), var_name->chars, type_to_string(declared_type));
+                }
+                int slot = add_local(c, var_name, declared_type);
+                emit_inst(c, OP_SET_LOCAL, (uint32_t)slot);
+                return declared_type;
+            }
+            error_compile(decl, ERR_CANNOT_INSTANTIATE_ENUM, klass->name->chars);
             return new_type_info(sym_Poison, 0);
         }
 

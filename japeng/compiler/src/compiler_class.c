@@ -34,6 +34,7 @@ static ASTNode* find_class_in_node(ASTNode* node, Symbol* name)
         Symbol* class_name = class_node->klass.classname->identifier.name;
         if (class_name == name) return node;
     }
+    if (node->kind == AST_ENUM_DEF && node->enum_def.name->klass.classname->identifier.name == name) return node;
     return NULL;
 }
 
@@ -904,6 +905,73 @@ static void compile_class_members(Compiler* c, ClassDef* klass, ASTNode* node)
     }
 }
 
+void compile_enum_def(Compiler* c, ASTNode* node)
+{
+    if (node == NULL || node->kind != AST_ENUM_DEF) return;
+
+    ASTNode* class_node = node->enum_def.name;
+    Symbol* enum_name = class_node->klass.classname->identifier.name;
+
+    const char* src_file = node->loc.filename ? node->loc.filename : c->filename;
+    bool is_bi_class = is_builtin(enum_name) || is_builtin_source_file(src_file);
+    char cid_buf[PATH_MAX];
+    make_canonical_id(c->project_dir, src_file, enum_name->chars, is_bi_class, cid_buf, sizeof(cid_buf));
+    Symbol* cid_sym = intern_cstr(cid_buf);
+
+    ClassDef* existing = find_in_global_registry(c, cid_sym);
+    if (existing != NULL) {
+        register_class_binding(c, enum_name, cid_sym, existing);
+        return;
+    }
+
+    TypeInfo* enum_type = build_type_info(c, class_node);
+    ClassDef* klass = new_class(enum_name, enum_type, NULL, NULL, 0);
+    klass->canonical_id   = cid_sym;
+    if (klass->type != NULL) klass->type->canonical_id = cid_sym;
+    klass->is_enum        = true;
+    klass->is_native_enum = node->enum_def.is_native;
+    klass->state          = CLASS_STATE_COMPILED;
+
+    if (c->defined_class == NULL) {
+        c->defined_class = new_table(16);
+    }
+    table_set(c->defined_class, cid_sym, make_obj((Obj*)klass));
+    register_class_binding(c, enum_name, cid_sym, klass);
+
+    // 各メンバを static フィールドとして登録（型は EnumName 自身）
+    for (int i = 0; i < node->enum_def.member_count; i++) {
+        EnumMember* m = &node->enum_def.members[i];
+        TypeInfo* member_type = new_type_info(enum_name, 0);
+        member_type->canonical_id = cid_sym;
+
+        FieldInfo f_info = new_field_info(m->name, member_type, NULL, true);
+        Value init_val = node->enum_def.is_native ? make_int(0) : make_int(m->value);
+        add_static_field(klass, f_info, init_val);
+    }
+
+    if (had_compile_error) return;
+
+    // native enum は VM 側で C ネイティブ関数が静的フィールドに値を注入するためグローバルへ登録
+    if (klass->is_native_enum && !is_bi_class) {
+        uint32_t class_const_idx = add_constant(c->chunk, make_obj((Obj*)klass));
+        uint32_t name_sym_idx    = add_constant(c->chunk, make_obj((Obj*)cid_sym));
+        emit_inst(c, OP_CONSTANT, class_const_idx);
+        emit_inst(c, OP_SET_GLOBAL, name_sym_idx);
+        emit_inst(c, OP_POP, 0);
+    }
+
+    // .bcd キャッシュ書き出し（import / jpenc -d 対応）
+    char target_cache_dir[1024];
+    get_dir_from_filename(src_file, target_cache_dir, sizeof(target_cache_dir));
+    bool is_building_lib = (strstr(target_cache_dir, "lib") != NULL);
+
+    if (!is_bi_class || is_building_lib) {
+        const char* fn_only = src_file ? strrchr(src_file, '/') : NULL;
+        fn_only = fn_only ? fn_only + 1 : (src_file ? src_file : "unknown.cd");
+        write_class_bcd(target_cache_dir, klass, fn_only);
+    }
+}
+
 void declare_class_skeleton(Compiler* c, ASTNode* node)
 {
     if (node == NULL) return;
@@ -913,6 +981,8 @@ void declare_class_skeleton(Compiler* c, ASTNode* node)
         declare_class_skeleton(c, node->stmt.right);
         return;
     }
+
+    if (node->kind == AST_ENUM_DEF) {compile_enum_def(c, node); return; }
 
     if (node->kind != AST_CLASS_DEF) return;
 
@@ -1506,6 +1576,8 @@ void compile_class_def(Compiler* c, ASTNode* node)
         compile_class_def(c, node->stmt.right);
         return;
     }
+
+    if (node->kind == AST_ENUM_DEF) {compile_enum_def(c, node); return; }
 
     if (node->kind != AST_CLASS_DEF) return;
 

@@ -49,6 +49,8 @@ static int interp_level = 0;
 "implements" { return IMPLEMENTS; }
 "static"    { return STATIC;}
 "import"    { return IMPORT; }
+"enum"      { return ENUM; }
+"native"    { return NATIVE; }
 "as"        { return AS; }
 "="         { yylval.symbol = sym_assign; return ASSIGN_IDENTIFIER; }
 "self"	{ yylval.symbol = sym_self; return SELF; }

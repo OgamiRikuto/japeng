@@ -85,6 +85,7 @@ ObjFunction* compile_block_with_type_params(Compiler* parent, ASTNode* block_nod
 TypeInfo* build_type_info(Compiler* c, ASTNode* node);
 void compile_class_def(Compiler* c, ASTNode* node);
 int count_type_args(ASTNode* node);
+void compile_enum_def(Compiler* c, ASTNode* node);
 ClassDef* resolve_class(Compiler* c, Symbol* name);
 ClassDef* resolve_class_from_type(Compiler* c, TypeInfo* type);
 ClassDef* resolve_class_from_file(Compiler* c, const char* file_path);

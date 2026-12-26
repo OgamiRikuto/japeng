@@ -143,6 +143,8 @@ void synchronize(Parser* p) {
             switch (cur_t) {
                 case CLASS:
                 case INTERFACE:
+                case ENUM:
+                case NATIVE:
                 case RETURN:
                 case BREAK:
                 case CONTINUE:
@@ -203,6 +205,82 @@ static bool has_generic_params_followed_by(Parser* p, int start_dist, int follow
     return false;
 }
 
+static bool is_type_def_start(Parser* p)
+{
+    return check(p, CLASS) || check(p, INTERFACE) || check(p, ENUM) || check(p, NATIVE);
+}
+
+static int32_t parse_enum_int_token(Token tok)
+{
+    const char* s = tok.symbol->chars;
+    if (tok.type == HEX)    return (int32_t)strtoll(s + 2, NULL, 16);
+    if (tok.type == BINARY) return (int32_t)strtoll(s + 2, NULL, 2);
+    return (int32_t)strtoll(s, NULL, 10);
+}
+
+static ASTNode* parse_enum_def(Parser* p, bool is_native)
+{
+    Location start_loc = peek(p, 0).loc;
+    consume(p, ENUM);
+    Token name_tok = consume(p, CLASS_NAME);
+    ASTNode* name_node = create_class_node(create_identifier_node(name_tok.symbol), NULL);
+    name_node->loc = name_tok.loc;
+    consume(p, COLON);
+
+    int cap = 16;
+    int count = 0;
+    EnumMember* members = (EnumMember*)malloc(sizeof(EnumMember) * cap);
+    int32_t next_val = 0;
+
+    while (!check(p, SEMICOLON) && !check(p, TOK_EOF) && !p->panic_mode) {
+        Token mem_tok = consume(p, IDENTIFIER);
+        int32_t val = next_val;
+        bool has_val = false;
+
+        // 明示値指定 (= 10 / = -1 / = 0x10)
+        if (match(p, ASSIGN_IDENTIFIER)) {
+            int32_t sign = 1;
+            if (check(p, SP_IDENTIFIER) && peek(p, 0).symbol == sym_minus) {
+                advance(p);
+                sign = -1;
+            } else if (check(p, SP_IDENTIFIER) && peek(p, 0).symbol == sym_plus) {
+                advance(p);
+            }
+
+            if (check(p, INTEGER) || check(p, HEX) || check(p, BINARY)) {
+                Token num_tok = advance(p);
+                val = sign * parse_enum_int_token(num_tok);
+                has_val = true;
+            } else {
+                consume(p, INTEGER);
+                break;
+            }
+        }
+
+        if (count >= cap) {
+            cap *= 2;
+            members = (EnumMember*)realloc(members, sizeof(EnumMember) * cap);
+        }
+        members[count].name = mem_tok.symbol;
+        members[count].value = val;
+        members[count].has_explicit_value = has_val;
+        count++;
+
+        next_val = val + 1;
+
+        if (!match(p, COMMA)) break;
+    }
+
+    consume(p, SEMICOLON);
+    if (p->panic_mode) {
+        free(members);
+        return NULL;
+    }
+    ASTNode* node = create_enumdef_node(name_node, is_native, members, count);
+    node->loc = start_loc;
+    return node;
+}
+
 static ASTNode* parse_type_param_list(Parser* p) 
 {
     consume(p, LT);
@@ -234,12 +312,12 @@ ASTNode* parse_program(Parser* p)
     ASTNode* import_stmt = parse_import_stmt_list(p);
 
     if (import_stmt == NULL) {
-        if (check(p, CLASS) || check(p, INTERFACE)) return parse_type_def_list(p);
+        if (is_type_def_start(p)) return parse_type_def_list(p);
         else return parse_statement_list(p);
     }
 
     ASTNode* next_node = NULL;
-    if (check(p, CLASS) || check(p, INTERFACE)) next_node = parse_type_def_list(p);
+    if (is_type_def_start(p)) next_node = parse_type_def_list(p);
     else next_node = parse_statement_list(p);
     return create_stmt_node(import_stmt, next_node);
 }
@@ -315,10 +393,10 @@ ASTNode* parse_import_stmt(Parser* p)
 
 ASTNode* parse_type_def_list(Parser* p)
 {
-    if (!check(p, CLASS) && !check(p, INTERFACE)) return NULL;
+    if (!check(p, CLASS) && !check(p, INTERFACE) && !check(p, ENUM) && !check(p, NATIVE)) return NULL;
 
     ASTNode* root = parse_type_def(p);
-    while (check(p, CLASS) || check(p, INTERFACE)) {
+    while (is_type_def_start(p)) {
         ASTNode* next_node = parse_type_def(p);
         root = create_stmt_node(root, next_node);
     }
@@ -327,10 +405,14 @@ ASTNode* parse_type_def_list(Parser* p)
 
 ASTNode* parse_type_def(Parser* p)
 {
-    ASTNode* klass = NULL;
-    if (check(p, CLASS)) klass = parse_class_def(p);
-    else if (check(p, INTERFACE)) klass = parse_interface_def(p);
-    return klass;
+    if (check(p, CLASS))     return parse_class_def(p);
+    if (check(p, INTERFACE)) return parse_interface_def(p);
+    if (check(p, ENUM))      return parse_enum_def(p, false);
+    if (check(p, NATIVE)) {
+        advance(p);
+        return parse_enum_def(p, true);
+    }
+    return NULL;
 }
 
 ASTNode* parse_statement_list(Parser* p)
@@ -400,7 +482,7 @@ ASTNode* parse_interface_decl(Parser* p)
 ASTNode* parse_member_list(Parser* p)
 {
     ASTNode* root = NULL;
-    while (!check(p, TOK_EOF) && !check(p, CLASS) && !check(p, INTERFACE)) {
+    while (!check(p, TOK_EOF) && !check(p, CLASS) && !check(p, INTERFACE) && !check(p, ENUM) && !check(p, NATIVE)) {
         int prev_pos = p->pos;
         ASTNode* member = parse_member(p);
         if (member != NULL) 

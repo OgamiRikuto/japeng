@@ -20,6 +20,8 @@ typedef enum {
     STATIC,
     IMPORT,
     AS,
+    ENUM,
+    NATIVE,
     ELLIPSIS,
 
     // 記号

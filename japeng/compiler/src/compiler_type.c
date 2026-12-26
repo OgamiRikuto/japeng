@@ -593,6 +593,14 @@ TypeInfo* resolve_method_call_type(Compiler* c, ASTNode* send_node, TypeInfo* re
 
     msg = resolve_member_alias(c, klass, raw_msg, true);
 
+    if (klass->is_enum) {
+        if (msg == intern_cstr("toInteger") && send_node->send.args == NULL) {
+            return new_type_info(sym_Integer, 0);
+        }
+        error_compile(send_node, ERR_UNDEFINED_MESSAGE, msg->chars, klass->name->chars);
+        return new_type_info(sym_Poison, 0);
+    }
+
     bool is_class_receiver = false;
     if (send_node->send.receiver->kind == AST_IDENTIFIER) {
         Symbol* rec_sym = send_node->send.receiver->identifier.name;
@@ -1362,6 +1370,20 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                     return new_type_info(sym_Poison, 0);
                 }
 
+                if (klass->is_enum) {
+                    if (!is_equality) {
+                        error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, klass->name->chars);
+                        return new_type_info(sym_Poison, 0);
+                    }
+                    if (!type_equals(lhs, rhs)) {
+                        error_compile(node, ERR_BINARY_OP_TYPE_MISMATCH, msg->chars, lhs->name->chars, rhs->name->chars);
+                        return new_type_info(sym_Poison, 0);
+                    }
+                    if (msg == sym_equal)       emit_inst(c, OP_EQUAL_INT, 0);
+                    else if (msg == sym_nequal) emit_inst(c, OP_NEQUAL_INT, 0);
+                    return new_type_info(sym_Boolean, 0);
+                }
+
                 TypeInfo* method_type = find_method_type(klass, msg);
                 if (method_type == NULL) {
                     error_compile(node, ERR_UNDEFINED_MESSAGE, msg->chars, klass->name->chars);
@@ -1398,6 +1420,34 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 if (field_idx != -1) {
                     emit_inst(c, OP_GET_SELF_FIELD, (uint32_t)field_idx);
                     return c->current_class->field_infos[field_idx].type;
+                }
+            }
+
+            if (node->send.receiver->kind == AST_IDENTIFIER) {
+                Symbol* rec_sym = node->send.receiver->identifier.name;
+                if (resolve_local(c, rec_sym) == -1 && resolve_upvalue(c, rec_sym) == -1) {
+                    ClassDef* enum_klass = resolve_class(c, rec_sym);
+                    if (enum_klass != NULL && enum_klass->is_enum) {
+                        if (node->send.args != NULL) {
+                            error_compile(node, ERR_UNDEFINED_CLASS_METHOD, msg->chars, enum_klass->name->chars);
+                            return new_type_info(sym_Poison, 0);
+                        }
+                        int static_idx = find_static_field_index(enum_klass, msg);
+                        if (static_idx == -1) {
+                            error_compile(node, ERR_ENUM_MEMBER_NOT_FOUND, enum_klass->name->chars, msg->chars);
+                            return new_type_info(sym_Poison, 0);
+                        }
+
+                        if (enum_klass->is_native_enum) {
+                            Symbol* global_sym = enum_klass->canonical_id ? enum_klass->canonical_id : enum_klass->name;
+                            uint32_t class_sym_idx = add_constant(c->chunk, make_obj((Obj*)global_sym));
+                            emit_inst(c, OP_GET_GLOBAL, class_sym_idx);
+                            emit_inst(c, OP_GET_STATIC, (uint32_t)static_idx);
+                        } else {
+                            emit_constant(c, enum_klass->static_default_values[static_idx]);
+                        }
+                        return enum_klass->static_field_infos[static_idx].type;
+                    }
                 }
             }
 
@@ -1467,6 +1517,11 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
             Symbol* name = klass->name;
             if (klass->is_interface) {
                 error_compile(node, ERR_CANNOT_INSTANTIATE_INTERFACE, class_name->chars);
+                emit_constant(c, make_nil());
+                return new_type_info(sym_Poison, 0);
+            }
+            if (klass->is_enum) {
+                error_compile(node, ERR_CANNOT_INSTANTIATE_ENUM, class_name->chars);
                 emit_constant(c, make_nil());
                 return new_type_info(sym_Poison, 0);
             }

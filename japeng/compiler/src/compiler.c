@@ -270,6 +270,7 @@ void compile(Compiler* c, ASTNode* node)
         }
 
         case AST_CLASS_DEF:
+        case AST_ENUM_DEF:
             compile_class_def(c, node);
             break;
 
