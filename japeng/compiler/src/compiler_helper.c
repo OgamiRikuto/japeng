@@ -49,6 +49,7 @@ void emit_inst(Compiler* c, Opcode op, uint32_t operand) {
         case OP_DUP:
         case OP_CLOSURE:
         case OP_GET_UPVALUE:
+        case OP_GET_SELF_FIELD:
             c->stack_depth++;
             break;
 
@@ -82,6 +83,12 @@ void emit_inst(Compiler* c, Opcode op, uint32_t operand) {
         case OP_GREAT_INT:
         case OP_NLESS_INT:
         case OP_NGREAT_INT:
+        case OP_EQUAL_FLOAT:
+        case OP_NEQUAL_FLOAT:
+        case OP_LESS_FLOAT:
+        case OP_GREAT_FLOAT:
+        case OP_NLESS_FLOAT:
+        case OP_NGREAT_FLOAT:
         case OP_SHL:
         case OP_SHR:
         case OP_BAND:
@@ -90,6 +97,7 @@ void emit_inst(Compiler* c, Opcode op, uint32_t operand) {
         case OP_SET_FIELD:
         case OP_SET_STATIC:
         case OP_INDEX_GET:
+        case OP_POP_JUMP_IF_FALSE:
             c->stack_depth--;
             break;
 
@@ -105,6 +113,7 @@ void emit_inst(Compiler* c, Opcode op, uint32_t operand) {
         case OP_JUMP:
         case OP_JUMP_IF_FALSE: // 条件は peek して分岐
         case OP_LOOP:
+        case OP_IINC:
             break;
 
         // --- 動的: 引数個数に応じて消費 ---
@@ -349,7 +358,6 @@ bool is_collection_type(Symbol* name)
     if (name == NULL) return false;
     return  name == sym_List;
 }
-
 
 Value parse_ast_literal_with_expected(ASTNode* node, TypeInfo* expected_type, TypeInfo** out_type)
 {

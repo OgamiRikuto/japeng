@@ -89,14 +89,11 @@ void compile_if_chain(Compiler* c, ASTNode* node)
             ASTNode* cond_node  = clause->send.args->stmt.left;
             ASTNode* block_node = clause->send.args->stmt.right;
 
-            // 1. 条件式の評価
+                        // 1. 条件式の評価
             compile(c, cond_node);
 
-            // 2. 偽なら次の節へジャンプ
-            int false_jump = emit_jump(c, OP_JUMP_IF_FALSE);
-
-            // 3. 真のパス: 条件値を POP してブロック実行
-            emit_inst(c, OP_POP, 0);
+            // 2. 偽なら条件を POP して次の節へジャンプ
+            int false_jump = emit_jump(c, OP_POP_JUMP_IF_FALSE);
 
             int prev_locals = c->local_count;
             compile_statement_node(c, block_node->block.body);
@@ -106,8 +103,7 @@ void compile_if_chain(Compiler* c, ASTNode* node)
             exit_jumps[exit_count++] = emit_jump(c, OP_JUMP);
 
             patch_jump(c, false_jump);
-            c->stack_depth++;
-            emit_inst(c, OP_POP, 0);
+
 
         } else if (msg == sym_else) {
             ASTNode* block_node = clause->send.args;
@@ -136,8 +132,7 @@ void compile_if(Compiler* c, ASTNode* node)
         return;
     }
 
-    int then_jump = emit_jump(c, OP_JUMP_IF_FALSE);
-    emit_inst(c, OP_POP, 0);
+    int then_jump = emit_jump(c, OP_POP_JUMP_IF_FALSE);
 
     int prev_locals = c->local_count;
     compile_statement_node(c, block_node->block.body);
@@ -146,9 +141,8 @@ void compile_if(Compiler* c, ASTNode* node)
     int exit_jump = emit_jump(c, OP_JUMP);
 
     patch_jump(c, then_jump);
-    c->stack_depth++;
-    emit_inst(c, OP_POP, 0);
     patch_jump(c, exit_jump);
+
 }
 
 void compile_repeat(Compiler* c, ASTNode* node)
@@ -173,17 +167,13 @@ void compile_repeat(Compiler* c, ASTNode* node)
             error_compile(cond_node, ERR_REPEAT_COND_NOT_BOOL, cond_type->name->chars);
             return;
         }
-
-        int exit_jump = emit_jump(c, OP_JUMP_IF_FALSE);
-        emit_inst(c, OP_POP, 0);
+        int exit_jump = emit_jump(c, OP_POP_JUMP_IF_FALSE);
     
         compile_statement_node(c, block_node->block.body);
         pop_locals_to(c, loop.body_local_count);
     
         emit_loop(c, loop_start);
         patch_jump(c, exit_jump);
-        c->stack_depth++;
-        emit_inst(c, OP_POP, 0);
     
         end_loop(c, &loop);
         return;
@@ -250,8 +240,7 @@ void compile_repeat(Compiler* c, ASTNode* node)
         emit_inst(c, OP_GET_LOCAL, limit_slot);
         emit_inst(c, OP_LESS_INT, 0);
     
-        int exit_jump = emit_jump(c, OP_JUMP_IF_FALSE);
-        emit_inst(c, OP_POP, 0);
+        int exit_jump = emit_jump(c, OP_POP_JUMP_IF_FALSE);
     
         // 4. 本体ブロック実行
         compile_statement_node(c, block_node->block.body);
@@ -259,18 +248,12 @@ void compile_repeat(Compiler* c, ASTNode* node)
 
         patch_continue_jumps(c, &loop);
     
-        // 5. カウンタ加算: counter = counter + 1
-        emit_inst(c, OP_GET_LOCAL, counter_slot);
-        emit_constant(c, make_int(1));
-        emit_inst(c, OP_ADD_INT, 0);
-        emit_inst(c, OP_SET_LOCAL, counter_slot);
-        emit_inst(c, OP_POP, 0);
+        // 5. カウンタ加算: counter += 1
+        emit_inst(c, OP_IINC, make_iinc_operand((uint16_t)counter_slot, 1));
     
         // 6. ループ巻き戻し & 脱出パッチ
         emit_loop(c, loop_start);
         patch_jump(c, exit_jump);
-        c->stack_depth++;
-        emit_inst(c, OP_POP, 0);
     
         pop_locals_to(c, loop_locals);
         end_loop(c, &loop);
@@ -690,8 +673,7 @@ void compile_each(Compiler* c, ASTNode* node)
         emit_inst(c, OP_GET_LOCAL, (uint32_t)len_slot);
         emit_inst(c, OP_LESS_INT, 0);
 
-        int exit_jump = emit_jump(c, OP_JUMP_IF_FALSE);
-        emit_inst(c, OP_POP, 0);
+        int exit_jump = emit_jump(c, OP_POP_JUMP_IF_FALSE);
 
         emit_inst(c, OP_GET_LOCAL, (uint32_t)rec_slot);
         emit_inst(c, OP_GET_LOCAL, (uint32_t)i_slot);
@@ -710,17 +692,11 @@ void compile_each(Compiler* c, ASTNode* node)
 
         patch_continue_jumps(c, &loop);
 
-        emit_inst(c, OP_GET_LOCAL, (uint32_t)i_slot);
-        emit_constant(c, make_int(1));
-        emit_inst(c, OP_ADD_INT, 0);
-        emit_inst(c, OP_SET_LOCAL, (uint32_t)i_slot);
-        emit_inst(c, OP_POP, 0);
+        emit_inst(c, OP_IINC, make_iinc_operand((uint16_t)i_slot, 1));
 
         emit_loop(c, loop_start);
 
         patch_jump(c, exit_jump);
-        c->stack_depth++;
-        emit_inst(c, OP_POP, 0);
 
         pop_locals_to(c, each_locals);
         end_loop(c, &loop);
@@ -818,13 +794,11 @@ void compile_each(Compiler* c, ASTNode* node)
     c->stack_depth += 1; // 多値戻り値（2個目）のスタック高さ補正
 
     // トップの has_next (Boolean) で継続判定
-    int exit_jump = emit_jump(c, OP_JUMP_IF_FALSE);
+    int exit_jump = emit_jump(c, OP_POP_JUMP_IF_FALSE);
 
-    // 真のパス: has_next を pop し、下の elem を elem_slot へ格納して pop
-    emit_inst(c, OP_POP, 0);
+    // 真のパス: has_next は消費済みなので下の elem を elem_slot へ格納して pop
     emit_inst(c, OP_SET_LOCAL, (uint32_t)elem_slot);
     emit_inst(c, OP_POP, 0);
-    c->stack_depth += 1; // OP_JUMP_IF_FALSE の消費カウント分を補正
 
     if (arg_count == 2) {
         emit_inst(c, OP_GET_LOCAL, (uint32_t)counter_slot);
@@ -840,20 +814,15 @@ void compile_each(Compiler* c, ASTNode* node)
     patch_continue_jumps(c, &loop);
 
     if (arg_count == 2) {
-        emit_inst(c, OP_GET_LOCAL, (uint32_t)counter_slot);
-        emit_constant(c, make_int(1));
-        emit_inst(c, OP_ADD_INT, 0);
-        emit_inst(c, OP_SET_LOCAL, (uint32_t)counter_slot);
-        emit_inst(c, OP_POP, 0);
+        emit_inst(c, OP_IINC, make_iinc_operand((uint16_t)counter_slot, 1));
     }
 
     // 7. ループ巻き戻し & 脱出パッチ
     emit_loop(c, loop_start);
 
-    // 偽のパス: スタック上に残っている [elem, false] の 2 個を破棄
+    // 偽のパス: スタック上に残っている elem の 1 個を破棄
     patch_jump(c, exit_jump);
-    c->stack_depth += 1;
-    emit_inst(c, OP_POP, 0);
+    c->stack_depth++;
     emit_inst(c, OP_POP, 0);
 
     pop_locals_to(c, each_locals);

@@ -3,19 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// static int compile_args(Compiler* c, ASTNode* arg_node)
-// {
-//     if (arg_node == NULL) return 0;
-//     if (arg_node->kind == AST_STMT) {
-//         int count = 0;
-//         if (arg_node->stmt.left) count += compile_args(c, arg_node->stmt.left);
-//         if (arg_node->stmt.right) count += compile_args(c, arg_node->stmt.right);
-//         return count;
-//     }
-//     compile_expression(c, arg_node);
-//     return 1;
-// }
-
 void collect_identifiers(ASTNode* node, ASTNode** list, int* count) 
 {
     if (node == NULL) return;
@@ -215,10 +202,24 @@ bool compile_compound_assignment(Compiler* c, ASTNode* node)
     // -----------------------------------------------------
     // パターン 1 & 2: ローカル変数 / アップバリュー
     // -----------------------------------------------------
-    if (!is_explicit_self) {
+   if (!is_explicit_self) {
         int slot = resolve_local(c, name);
         if (slot != -1) {
             TypeInfo* lhs_type = c->locals[slot].type;
+
+            if (is_integer_type(lhs_type->name) &&
+                (msg == sym_plus_eq || msg == sym_minus_eq) &&
+                node->send.args != NULL && node->send.args->kind == AST_LITERAL) {
+                TypeInfo* lit_t = NULL;
+                Value lit_v = parse_ast_literal_with_expected(node->send.args, lhs_type, &lit_t);
+                if (is_int(lit_v)) {
+                    int64_t d = (msg == sym_plus_eq) ? (int64_t)as_int(lit_v) : -(int64_t)as_int(lit_v);
+                    if (d >= -128 && d <= 127) {
+                        emit_inst(c, OP_IINC, make_iinc_operand((uint16_t)slot, (int8_t)d));
+                        return true;
+                    }
+                }
+            }
 
             emit_inst(c, OP_GET_LOCAL, (uint32_t)slot);
             TypeInfo* rhs_type = compile_expression(c, node->send.args);

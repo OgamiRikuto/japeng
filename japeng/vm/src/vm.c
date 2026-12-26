@@ -81,6 +81,12 @@ const char* op_kind[OP_MAX] = {
     [OP_GREAT_INT]     = "OP_GREAT_INT",
     [OP_NLESS_INT]     = "OP_NLESS_INT",
     [OP_NGREAT_INT]    = "OP_NGREAT_INT",
+    [OP_EQUAL_FLOAT]    = "OP_EQUAL_FLOAT",
+    [OP_NEQUAL_FLOAT]   = "OP_NEQUAL_FLOAT",
+    [OP_LESS_FLOAT]     = "OP_LESS_FLOAT",
+    [OP_GREAT_FLOAT]    = "OP_GREAT_FLOAT",
+    [OP_NLESS_FLOAT]    = "OP_NLESS_FLOAT",
+    [OP_NGREAT_FLOAT]   = "OP_NGREAT_FLOAT",
     [OP_LESS]         = "OP_LESS",
     [OP_GREAT]        = "OP_GREAT",
     [OP_EQUAL]        = "OP_EQUAL",
@@ -100,6 +106,9 @@ const char* op_kind[OP_MAX] = {
     [OP_INDEX_GET]     = "OP_INDEX_GET",
     [OP_INDEX_SET]     = "OP_INDEX_SET",
     [OP_BUILD_LIST]    = "OP_BUILD_LIST"
+    [OP_POP_JUMP_IF_FALSE] = "OP_POP_JUMP_IF_FALSE",
+    [OP_GET_SELF_FIELD]    = "OP_GET_SELF_FIELD",
+    [OP_IINC]              = "OP_IINC"
 };
 #endif
 
@@ -428,6 +437,12 @@ static InterpretResult run(VM* vm, int stop_frame_count)
         [OP_GREAT_INT]      = &&L_OP_GREAT_INT,
         [OP_NLESS_INT]      = &&L_OP_NLESS_INT,
         [OP_NGREAT_INT]     = &&L_OP_NGREAT_INT,
+        [OP_EQUAL_FLOAT]    = &&L_OP_EQUAL_FLOAT,
+        [OP_NEQUAL_FLOAT]   = &&L_OP_NEQUAL_FLOAT,
+        [OP_LESS_FLOAT]     = &&L_OP_LESS_FLOAT,
+        [OP_GREAT_FLOAT]    = &&L_OP_GREAT_FLOAT,
+        [OP_NLESS_FLOAT]    = &&L_OP_NLESS_FLOAT,
+        [OP_NGREAT_FLOAT]   = &&L_OP_NGREAT_FLOAT,
         [OP_SHL]            = &&L_OP_SHL,
         [OP_SHR]            = &&L_OP_SHR,
         [OP_BAND]           = &&L_OP_BAND,
@@ -438,6 +453,9 @@ static InterpretResult run(VM* vm, int stop_frame_count)
         [OP_INDEX_GET]      = &&L_OP_INDEX_GET,
         [OP_INDEX_SET]      = &&L_OP_INDEX_SET,
         [OP_BUILD_LIST]     = &&L_OP_BUILD_LIST,
+        [OP_POP_JUMP_IF_FALSE] = &&L_OP_POP_JUMP_IF_FALSE,
+        [OP_GET_SELF_FIELD]    = &&L_OP_GET_SELF_FIELD,
+        [OP_IINC]              = &&L_OP_IINC,
     };
 
     VM_CHECK_EVENTS();
@@ -1362,6 +1380,42 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 PUSH(make_float(a / b));
                 VM_NEXT();
             }
+            VM_CASE(OP_EQUAL_FLOAT) {
+                double b = as_float(POP());
+                double a = as_float(POP());
+                PUSH(make_bool(a == b));
+                VM_NEXT();
+            }
+            VM_CASE(OP_NEQUAL_FLOAT) {
+                double b = as_float(POP());
+                double a = as_float(POP());
+                PUSH(make_bool(a != b));
+                VM_NEXT();
+            }
+            VM_CASE(OP_LESS_FLOAT) {
+                double b = as_float(POP());
+                double a = as_float(POP());
+                PUSH(make_bool(a < b));
+                VM_NEXT();
+            }
+            VM_CASE(OP_GREAT_FLOAT) {
+                double b = as_float(POP());
+                double a = as_float(POP());
+                PUSH(make_bool(a > b));
+                VM_NEXT();
+            }
+            VM_CASE(OP_NLESS_FLOAT) {
+                double b = as_float(POP());
+                double a = as_float(POP());
+                PUSH(make_bool(a <= b));
+                VM_NEXT();
+            }
+            VM_CASE(OP_NGREAT_FLOAT) {
+                double b = as_float(POP());
+                double a = as_float(POP());
+                PUSH(make_bool(a >= b));
+                VM_NEXT();
+            }
             // --- Decimal 専用 ---
             VM_CASE(OP_ADD_DEC) {
                 ObjDecimal* b = as_decimal(POP());
@@ -1599,6 +1653,31 @@ static InterpretResult run(VM* vm, int stop_frame_count)
                 }
 
                 PUSH(make_obj((Obj*)list));
+                VM_NEXT();
+            }
+            VM_CASE(OP_POP_JUMP_IF_FALSE) {
+                uint32_t offset = get_operand(instruction);
+                if (is_falsy(POP())) ip += offset;
+                VM_NEXT();
+            }
+            VM_CASE(OP_GET_SELF_FIELD) {
+                ObjInstance* self_inst = (ObjInstance*)as_obj(slots[0]);
+                PUSH(self_inst->fields[get_operand(instruction)]);
+                VM_NEXT();
+            }
+            VM_CASE(OP_IINC) {
+                uint16_t slot = get_iinc_slot(instruction);
+                int8_t delta  = get_iinc_delta(instruction);
+                Value v = slots[slot];
+                if (__builtin_expect(is_int(v), 1)) {
+                    int32_t res;
+                    if (__builtin_expect(!__builtin_add_overflow(as_int(v), (int32_t)delta, &res), 1)) {
+                        slots[slot] = make_int(res);
+                        VM_NEXT();
+                    }
+                }
+                SYNC_SP();
+                slots[slot] = calc_add_int_slow(&vm->heap, v, make_int((int32_t)delta));
                 VM_NEXT();
             }
 #if !VM_COMPUTED_GOTO

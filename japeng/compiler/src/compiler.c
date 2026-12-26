@@ -101,7 +101,6 @@ void compile_statement_node(Compiler* c, ASTNode* node)
 #endif
 }       
 
-
 void compile(Compiler* c, ASTNode* node)
 {
     if (node == NULL) return;

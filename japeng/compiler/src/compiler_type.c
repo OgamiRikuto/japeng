@@ -885,8 +885,12 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                         return new_type_info(sym_Poison, 0);
                     }
 
-                    emit_load_self(c);
-                    emit_inst(c, OP_GET_FIELD, (uint32_t)field_idx);
+                    if (c->is_method) {
+                        emit_inst(c, OP_GET_SELF_FIELD, (uint32_t)field_idx);
+                    } else {
+                        emit_load_self(c);
+                        emit_inst(c, OP_GET_FIELD, (uint32_t)field_idx);
+                    }
                     return c->current_class->field_infos[field_idx].type;
                 }
             }
@@ -1072,7 +1076,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 return rec_type;
             }
 
-            // ★ ビット・シフト二項演算 (<<, >>, &, |, ^)
+            // ビット・シフト二項演算 (<<, >>, &, |, ^)
             if (is_bitwise_operator(msg)) {
                 TypeInfo* lhs = NULL;
                 TypeInfo* rhs = NULL;
@@ -1157,7 +1161,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 return rec_type; // Boolean
             }
 
-            // ★ 算術二項演算 (+, -, *, /, %)
+            // 算術二項演算 (+, -, *, /, %)
             if (is_calc_operator(msg)) {
                 TypeInfo* lhs = NULL;
                 TypeInfo* rhs = NULL;
@@ -1268,7 +1272,7 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                 return method_type->type_args[1];
             }
 
-            // ★ 比較二項演算 (==, !=, <, >, <=, >=)
+            // 比較二項演算 (==, !=, <, >, <=, >=)
             if (is_compare_operator(msg)) {
                 TypeInfo* lhs = NULL;
                 TypeInfo* rhs = NULL;
@@ -1330,7 +1334,18 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
                         return new_type_info(sym_Boolean, 0);
                     }
 
-                    // 2. Float / Decimal / String
+                    // 2. Float 同士
+                    if (is_float_type(lhs->name)) {
+                        if (msg == sym_equal)       emit_inst(c, OP_EQUAL_FLOAT, 0);
+                        else if (msg == sym_nequal) emit_inst(c, OP_NEQUAL_FLOAT, 0);
+                        else if (msg == sym_less)   emit_inst(c, OP_LESS_FLOAT, 0);
+                        else if (msg == sym_gt)     emit_inst(c, OP_GREAT_FLOAT, 0);
+                        else if (msg == sym_nless)  emit_inst(c, OP_NLESS_FLOAT, 0);
+                        else if (msg == sym_ngt)    emit_inst(c, OP_NGREAT_FLOAT, 0);
+                        return new_type_info(sym_Boolean, 0);
+                    }
+
+                    // 3. Decimal / String
                     if (msg == sym_equal)       emit_inst(c, OP_EQUAL, 0);
                     else if (msg == sym_nequal) emit_inst(c, OP_NEQUAL, 0);
                     else if (msg == sym_less)   emit_inst(c, OP_LESS, 0);
@@ -1374,6 +1389,16 @@ TypeInfo* compile_expression(Compiler* c, ASTNode* node) {
 
             if (msg == sym_assign) {
                 return compile_assignment(c, node);
+            }
+
+            if (is_self && c->is_method && !c->is_static_method &&
+                c->current_class != NULL && node->send.args == NULL) {
+                Symbol* fmsg = resolve_member_alias(c, c->current_class, msg, true);
+                int field_idx = find_field_index(c->current_class, fmsg);
+                if (field_idx != -1) {
+                    emit_inst(c, OP_GET_SELF_FIELD, (uint32_t)field_idx);
+                    return c->current_class->field_infos[field_idx].type;
+                }
             }
 
             // インスタンスメソッド呼び出し (レシーバを push してから型解決へ)

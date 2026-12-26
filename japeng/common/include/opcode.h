@@ -55,6 +55,12 @@ typedef enum {
     OP_GREAT_INT,
     OP_NLESS_INT,
     OP_NGREAT_INT,
+    OP_EQUAL_FLOAT,
+    OP_NEQUAL_FLOAT,
+    OP_LESS_FLOAT,
+    OP_GREAT_FLOAT,
+    OP_NLESS_FLOAT,
+    OP_NGREAT_FLOAT,
     OP_SHL,
     OP_SHR,
     OP_BAND,
@@ -65,6 +71,9 @@ typedef enum {
     OP_INDEX_GET,
     OP_INDEX_SET,
     OP_BUILD_LIST,
+    OP_POP_JUMP_IF_FALSE,
+    OP_GET_SELF_FIELD,
+    OP_IINC,
     OP_MAX
 } Opcode;
 
@@ -87,6 +96,18 @@ static inline uint32_t make_virtual_call_inst(uint8_t arg_count, uint16_t vtable
 
 static inline uint32_t make_super_call_inst(uint8_t arg_count, uint16_t fn_index) {
     return make_inst(OP_SUPER_CALL, make_call_operand(arg_count, fn_index));
+}
+
+static inline uint32_t make_iinc_operand(uint16_t slot, int8_t delta) {
+    return ((uint32_t)(uint8_t)delta << 16) | (slot & 0xFFFF);
+}
+
+static inline int8_t get_iinc_delta(uint32_t inst) {
+    return (int8_t)((inst >> 16) & 0xFF);
+}
+
+static inline uint16_t get_iinc_slot(uint32_t inst) {
+    return (uint16_t)(inst & 0xFFFF);
 }
 
 /* 命令を取り出す */
