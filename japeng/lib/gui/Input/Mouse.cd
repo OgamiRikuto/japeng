@@ -1,0 +1,2 @@
+native enum Mouse:
+    left, middle, right;

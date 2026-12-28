@@ -1,4 +1,4 @@
-class Math:
+class Calc:
     static a: Integer = 0;
     b: Integer;
     static sqrt: Function = [

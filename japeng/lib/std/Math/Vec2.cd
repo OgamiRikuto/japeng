@@ -1,0 +1,72 @@
+class Vec2 based Object:
+    x: Float;
+    y: Float;
+
+    init: Function = [
+        arg vx: Float = 0.0, vy: Float = 0.0;
+        x = vx;
+        y = vy;
+    ];
+
+    add: Function = [
+        arg other: Vec2; ret Vec2;
+        return Vec2(x + other.x, y + other.y);
+    ];
+
+    sub: Function = [
+        arg other: Vec2; ret Vec2;
+        return Vec2(x - other.x, y - other.y);
+    ];
+
+    scale: Function = [
+        arg s: Float; ret Vec2;
+        return Vec2(x * s, y * s);
+    ];
+
+    dot: Function = [
+        arg other: Vec2; ret Float;
+        return (x * other.x) + (y * other.y);
+    ];
+
+    cross: Function = [
+        arg other: Vec2; ret Float;
+        return (x * other.y) - (y * other.x);
+    ];
+
+    lengthSq: Function = [
+        ret Float;
+        return (x * x) + (y * y);
+    ];
+
+    length: Function = [
+        ret Float;
+        return Math.sqrt((x * x) + (y * y));
+    ];
+
+    normalize: Function = [
+        ret Vec2;
+        len: Float = self.length;
+        if (len <= 0.000001) [
+            return Vec2(0.0, 0.0);
+        ];
+        return Vec2(x / len, y / len);
+    ];
+
+    distanceTo: Function = [
+        arg other: Vec2; ret Float;
+        dx: Float = other.x - x;
+        dy: Float = other.y - y;
+        return Math.sqrt((dx * dx) + (dy * dy));
+    ];
+
+    rotate: Function = [
+        arg rad: Float; ret Vec2;
+        c: Float = Math.cos(rad);
+        s: Float = Math.sin(rad);
+        return Vec2((x * c) - (y * s), (x * s) + (y * c));
+    ];
+
+    lerp: Function = [
+        arg target: Vec2, t: Float; ret Vec2;
+        return Vec2(x + (target.x - x) * t, y + (target.y - y) * t);
+    ];

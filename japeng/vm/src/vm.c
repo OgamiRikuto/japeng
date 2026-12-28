@@ -1407,13 +1407,13 @@ static InterpretResult run(VM* vm, int stop_frame_count)
             VM_CASE(OP_NLESS_FLOAT) {
                 double b = as_float(POP());
                 double a = as_float(POP());
-                PUSH(make_bool(a <= b));
+                PUSH(make_bool(a >= b));
                 VM_NEXT();
             }
             VM_CASE(OP_NGREAT_FLOAT) {
                 double b = as_float(POP());
                 double a = as_float(POP());
-                PUSH(make_bool(a >= b));
+                PUSH(make_bool(a <= b));
                 VM_NEXT();
             }
             // --- Decimal 専用 ---

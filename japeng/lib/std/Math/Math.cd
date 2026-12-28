@@ -1,0 +1,65 @@
+class Math based Object:
+    static pi:  Float = 3.141592653589793;
+    static tau: Float = 6.283185307179586;
+    static e:   Float = 2.718281828459045;
+
+    // --- C ネイティブ実装 ---
+    static sin:   Function = [ arg rad: Float; ret Float; ];
+    static cos:   Function = [ arg rad: Float; ret Float; ];
+    static tan:   Function = [ arg rad: Float; ret Float; ];
+    static asin:  Function = [ arg x: Float; ret Float; ];
+    static acos:  Function = [ arg x: Float; ret Float; ];
+    static atan:  Function = [ arg x: Float; ret Float; ];
+    static atan2: Function = [ arg y: Float, x: Float; ret Float; ];
+
+    static sqrt:  Function = [ arg x: Float; ret Float; ];
+    static pow:   Function = [ arg base: Float, exp: Float; ret Float; ];
+    static hypot: Function = [ arg x: Float, y: Float; ret Float; ];
+
+    static floor: Function = [ arg x: Float; ret Float; ];
+    static ceil:  Function = [ arg x: Float; ret Float; ];
+    static round: Function = [ arg x: Float; ret Float; ];
+    static fmod:  Function = [ arg x: Float, y: Float; ret Float; ];
+    static exp:   Function = [ arg x: Float; ret Float; ];
+    static log:   Function = [ arg x: Float; ret Float; ];
+
+    // --- JapEng 実装 ---
+    static abs: Function = [
+        arg x: Float; ret Float;
+        if (x < 0.0) [ return 0.0 - x; ];
+        return x;
+    ];
+
+    static min: Function = [
+        arg a: Float, b: Float; ret Float;
+        if (a < b) [ return a; ];
+        return b;
+    ];
+
+    static max: Function = [
+        arg a: Float, b: Float; ret Float;
+        if (a > b) [ return a; ];
+        return b;
+    ];
+
+    static clamp: Function = [
+        arg val: Float, minVal: Float, maxVal: Float; ret Float;
+        if (val < minVal) [ return minVal; ];
+        if (val > maxVal) [ return maxVal; ];
+        return val;
+    ];
+
+    static lerp: Function = [
+        arg a: Float, b: Float, t: Float; ret Float;
+        return a + (b - a) * t;
+    ];
+
+    static toRadians: Function = [
+        arg deg: Float; ret Float;
+        return deg * (Math.pi / 180.0);
+    ];
+
+    static toDegrees: Function = [
+        arg rad: Float; ret Float;
+        return rad * (180.0 / Math.pi);
+    ];

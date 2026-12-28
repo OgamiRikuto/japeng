@@ -1,33 +1,48 @@
-#include <GLFW/glfw3.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include "vm.h"
 #include "vm_class.h"
 #include "object.h"
 
-static bool glfw_initialized = false;
+typedef struct {
+    SDL_Window*   window;
+    SDL_Renderer* renderer;
+    bool          should_close;
+    float         scroll_y;
+} NativeWindow;
 
-// ポインタの分解・復元 (File クラスと同じ ptr_hi / ptr_lo 方式)
-static void store_window_ptr(ObjInstance* inst, GLFWwindow* win) {
-    uintptr_t ptr = (uintptr_t)win;
+extern TTF_Font* get_native_font(ObjInstance* inst);
+
+static bool sdl_initialized = false;
+
+static void store_native_window(ObjInstance* inst, NativeWindow* nw) {
+    uintptr_t ptr = (uintptr_t)nw;
     inst->fields[0] = make_int((int32_t)(uint32_t)(ptr >> 32));
     inst->fields[1] = make_int((int32_t)(uint32_t)(ptr & 0xFFFFFFFFULL));
 }
 
-GLFWwindow* get_window_ptr(ObjInstance* inst) {
+NativeWindow* get_native_window(ObjInstance* inst) {
     if (inst == NULL) return NULL;
     uint64_t hi = (uint32_t)as_int(inst->fields[0]);
     uint64_t lo = (uint32_t)as_int(inst->fields[1]);
-    return (GLFWwindow*)(uintptr_t)((hi << 32) | lo);
+    return (NativeWindow*)(uintptr_t)((hi << 32) | lo);
 }
 
-static void unpack_rgb(int32_t color, float* r, float* g, float* b) {
-    *r = (float)((color >> 16) & 0xFF) / 255.0f;
-    *g = (float)((color >> 8)  & 0xFF) / 255.0f;
-    *b = (float)(color & 0xFF)         / 255.0f;
+static void unpack_rgb_u8(int32_t color, Uint8* r, Uint8* g, Uint8* b) {
+    *r = (Uint8)((color >> 16) & 0xFF);
+    *g = (Uint8)((color >> 8)  & 0xFF);
+    *b = (Uint8)(color & 0xFF);
 }
 
-// Window.init(width, height, title, resizable, x, y)
+static double extract_coord(Value v) {
+    if (is_float(v)) return as_float(v);
+    if (is_int(v))   return (double)as_int(v);
+    return 0.0;
+}
+
 static bool native_window_init(VM* vm, uint8_t argc) {
     (void)argc;
     int32_t y         = as_int(pop(vm));
@@ -38,29 +53,49 @@ static bool native_window_init(VM* vm, uint8_t argc) {
     int32_t width     = as_int(pop(vm));
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
 
-    if (!glfw_initialized) {
-        if (!glfwInit()) {
+    if (!sdl_initialized) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
             push(vm, make_nil());
             return false;
         }
-        glfw_initialized = true;
+        sdl_initialized = true;
     }
 
-    glfwWindowHint(GLFW_RESIZABLE, resizable ? GLFW_TRUE : GLFW_FALSE);
-    GLFWwindow* win = glfwCreateWindow(width, height, string_chars(title), NULL, NULL);
+    SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (resizable) flags |= SDL_WINDOW_RESIZABLE;
+
+    SDL_Window* win = SDL_CreateWindow(string_chars(title), width, height, flags);
     if (!win) {
         push(vm, make_nil());
         return false;
     }
 
     if (x >= 0 && y >= 0) {
-        glfwSetWindowPos(win, x, y);
+        SDL_SetWindowPosition(win, x, y);
     }
 
-    glfwMakeContextCurrent(win);
-    glfwSwapInterval(1); // VSync ON (60FPS)
+    SDL_Renderer* ren = SDL_CreateRenderer(win, NULL);
+    if (!ren) {
+        SDL_DestroyWindow(win);
+        push(vm, make_nil());
+        return false;
+    }
+    SDL_SetRenderVSync(ren, 1);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 
-    store_window_ptr(self, win);
+    // Retina (HiDPI) スケールをレンダラーに反映してマウス座標と一致させる
+    float pixel_density = SDL_GetWindowPixelDensity(win);
+    if (pixel_density > 0.0f) {
+        SDL_SetRenderScale(ren, pixel_density, pixel_density);
+    }
+
+    NativeWindow* nw = (NativeWindow*)calloc(1, sizeof(NativeWindow));
+    nw->window       = win;
+    nw->renderer     = ren;
+    nw->should_close = false;
+    nw->scroll_y     = 0.0f;
+
+    store_native_window(self, nw);
     push(vm, make_obj((Obj*)self));
     return true;
 }
@@ -68,16 +103,35 @@ static bool native_window_init(VM* vm, uint8_t argc) {
 static bool native_window_should_close(VM* vm, uint8_t argc) {
     (void)argc;
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win = get_window_ptr(self);
-    push(vm, make_bool(win ? (glfwWindowShouldClose(win) != 0) : true));
+    NativeWindow* nw  = get_native_window(self);
+    push(vm, make_bool(nw ? nw->should_close : true));
     return true;
 }
 
 static bool native_window_poll_events(VM* vm, uint8_t argc) {
     (void)argc;
-    pop(vm);
-    glfwPollEvents();
-    glFlush();
+    ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
+    NativeWindow* nw  = get_native_window(self);
+
+    if (nw) {
+        nw->scroll_y = 0.0f;
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT ||
+                ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                nw->should_close = true;
+            } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+                nw->scroll_y += ev.wheel.y;
+            } else if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                       ev.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+                float density = SDL_GetWindowPixelDensity(nw->window);
+                if (density > 0.0f) {
+                    SDL_SetRenderScale(nw->renderer, density, density);
+                }
+            }
+        }
+    }
+
     push(vm, make_nil());
     return true;
 }
@@ -85,8 +139,10 @@ static bool native_window_poll_events(VM* vm, uint8_t argc) {
 static bool native_window_swap_buffers(VM* vm, uint8_t argc) {
     (void)argc;
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win = get_window_ptr(self);
-    if (win) glfwSwapBuffers(win);
+    NativeWindow* nw  = get_native_window(self);
+    if (nw && nw->renderer) {
+        SDL_RenderPresent(nw->renderer);
+    }
     push(vm, make_nil());
     return true;
 }
@@ -95,27 +151,13 @@ static bool native_window_clear(VM* vm, uint8_t argc) {
     (void)argc;
     int32_t color     = as_int(pop(vm));
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
+    NativeWindow* nw  = get_native_window(self);
 
-    if (win) {
-        // glfwMakeContextCurrent(win);
-
-        // Retina 対応: フレームバッファサイズで Viewport を張り、論理サイズで 2D 正射影
-        int fb_w, fb_h, win_w, win_h;
-        glfwGetFramebufferSize(win, &fb_w, &fb_h);
-        glfwGetWindowSize(win, &win_w, &win_h);
-        glViewport(0, 0, fb_w, fb_h);
-
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        glOrtho(0.0, (double)win_w, (double)win_h, 0.0, -1.0, 1.0);
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
-
-        float r, g, b;
-        unpack_rgb(color, &r, &g, &b);
-        glClearColor(r, g, b, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+    if (nw && nw->renderer) {
+        Uint8 r, g, b;
+        unpack_rgb_u8(color, &r, &g, &b);
+        SDL_SetRenderDrawColor(nw->renderer, r, g, b, 255);
+        SDL_RenderClear(nw->renderer);
     }
 
     push(vm, make_nil());
@@ -125,10 +167,12 @@ static bool native_window_clear(VM* vm, uint8_t argc) {
 static bool native_window_close(VM* vm, uint8_t argc) {
     (void)argc;
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
-    if (win) {
-        glfwDestroyWindow(win);
-        store_window_ptr(self, NULL);
+    NativeWindow* nw  = get_native_window(self);
+    if (nw) {
+        if (nw->renderer) SDL_DestroyRenderer(nw->renderer);
+        if (nw->window)   SDL_DestroyWindow(nw->window);
+        free(nw);
+        store_native_window(self, NULL);
     }
     push(vm, make_nil());
     return true;
@@ -137,9 +181,9 @@ static bool native_window_close(VM* vm, uint8_t argc) {
 static bool native_window_width(VM* vm, uint8_t argc) {
     (void)argc;
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
+    NativeWindow* nw  = get_native_window(self);
     int w = 0, h = 0;
-    if (win) glfwGetWindowSize(win, &w, &h);
+    if (nw && nw->window) SDL_GetWindowSize(nw->window, &w, &h);
     push(vm, make_int(w));
     return true;
 }
@@ -147,31 +191,31 @@ static bool native_window_width(VM* vm, uint8_t argc) {
 static bool native_window_height(VM* vm, uint8_t argc) {
     (void)argc;
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
+    NativeWindow* nw  = get_native_window(self);
     int w = 0, h = 0;
-    if (win) glfwGetWindowSize(win, &w, &h);
+    if (nw && nw->window) SDL_GetWindowSize(nw->window, &w, &h);
     push(vm, make_int(h));
     return true;
 }
 
 static bool native_window_set_size(VM* vm, uint8_t argc) {
     (void)argc;
-    int32_t h = as_int(pop(vm));
-    int32_t w = as_int(pop(vm));
+    int32_t h         = as_int(pop(vm));
+    int32_t w         = as_int(pop(vm));
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win = get_window_ptr(self);
-    if (win) glfwSetWindowSize(win, w, h);
+    NativeWindow* nw  = get_native_window(self);
+    if (nw && nw->window) SDL_SetWindowSize(nw->window, w, h);
     push(vm, make_nil());
     return true;
 }
 
 static bool native_window_set_position(VM* vm, uint8_t argc) {
     (void)argc;
-    int32_t y = as_int(pop(vm));
-    int32_t x = as_int(pop(vm));
+    int32_t y         = as_int(pop(vm));
+    int32_t x         = as_int(pop(vm));
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win = get_window_ptr(self);
-    if (win) glfwSetWindowPos(win, x, y);
+    NativeWindow* nw  = get_native_window(self);
+    if (nw && nw->window) SDL_SetWindowPosition(nw->window, x, y);
     push(vm, make_nil());
     return true;
 }
@@ -180,8 +224,8 @@ static bool native_window_set_title(VM* vm, uint8_t argc) {
     (void)argc;
     ObjString* title  = (ObjString*)as_obj(pop(vm));
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
-    if (win) glfwSetWindowTitle(win, string_chars(title));
+    NativeWindow* nw  = get_native_window(self);
+    if (nw && nw->window) SDL_SetWindowTitle(nw->window, string_chars(title));
     push(vm, make_nil());
     return true;
 }
@@ -189,31 +233,22 @@ static bool native_window_set_title(VM* vm, uint8_t argc) {
 static bool native_window_draw_line(VM* vm, uint8_t argc) {
     (void)argc;
     int32_t color     = as_int(pop(vm));
-    double  y2        = as_float(pop(vm));
-    double  x2        = as_float(pop(vm));
-    double  y1        = as_float(pop(vm));
-    double  x1        = as_float(pop(vm));
+    float   y2        = (float)as_float(pop(vm));
+    float   x2        = (float)as_float(pop(vm));
+    float   y1        = (float)as_float(pop(vm));
+    float   x1        = (float)as_float(pop(vm));
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
+    NativeWindow* nw  = get_native_window(self);
 
-    if (win) {
-        float r, g, b;
-        unpack_rgb(color, &r, &g, &b);
-        glColor3f(r, g, b);
-        glBegin(GL_LINES);
-            glVertex2d(x1, y1);
-            glVertex2d(x2, y2);
-        glEnd();
+    if (nw && nw->renderer) {
+        Uint8 r, g, b;
+        unpack_rgb_u8(color, &r, &g, &b);
+        SDL_SetRenderDrawColor(nw->renderer, r, g, b, 255);
+        SDL_RenderLine(nw->renderer, x1, y1, x2, y2);
     }
 
     push(vm, make_nil());
     return true;
-}
-
-static double extract_coord(Value v) {
-    if (is_float(v)) return as_float(v);
-    if (is_int(v))   return (double)as_int(v);
-    return 0.0;
 }
 
 static bool native_window_fill_polygon(VM* vm, uint8_t argc) {
@@ -221,24 +256,87 @@ static bool native_window_fill_polygon(VM* vm, uint8_t argc) {
     int32_t color     = as_int(pop(vm));
     Value   pts_val   = pop(vm);
     ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
-    GLFWwindow* win   = get_window_ptr(self);
+    NativeWindow* nw  = get_native_window(self);
 
-    if (win && is_obj_type(pts_val, OBJ_LIST)) {
+    if (nw && nw->renderer && is_obj_type(pts_val, OBJ_LIST)) {
         ObjList* list = (ObjList*)as_obj(pts_val);
-        if (list->size >= 3) {
-            float r, g, b;
-            unpack_rgb(color, &r, &g, &b);
-            glColor3f(r, g, b);
+        int n = (int)list->size;
+        if (n >= 3) {
+            SDL_FColor fcol = {
+                .r = (float)((color >> 16) & 0xFF) / 255.0f,
+                .g = (float)((color >> 8)  & 0xFF) / 255.0f,
+                .b = (float)(color & 0xFF)         / 255.0f,
+                .a = 1.0f
+            };
 
-            glBegin(GL_TRIANGLE_FAN);
-            for (uint32_t i = 0; i < list->size; i++) {
+            SDL_Vertex* verts = (SDL_Vertex*)malloc(sizeof(SDL_Vertex) * n);
+            int num_indices   = (n - 2) * 3;
+            int* indices      = (int*)malloc(sizeof(int) * num_indices);
+
+            for (int i = 0; i < n; i++) {
                 Value item = list->elements[i];
+                float px = 0.0f, py = 0.0f;
                 if (is_obj_type(item, OBJ_INSTANCE)) {
                     ObjInstance* pt = (ObjInstance*)as_obj(item);
-                    glVertex2d(extract_coord(pt->fields[0]), extract_coord(pt->fields[1]));
+                    px = (float)extract_coord(pt->fields[0]);
+                    py = (float)extract_coord(pt->fields[1]);
+                }
+                verts[i].position.x  = px;
+                verts[i].position.y  = py;
+                verts[i].color       = fcol;
+                verts[i].tex_coord.x = 0.0f;
+                verts[i].tex_coord.y = 0.0f;
+            }
+
+            for (int i = 0; i < n - 2; i++) {
+                indices[i * 3 + 0] = 0;
+                indices[i * 3 + 1] = i + 1;
+                indices[i * 3 + 2] = i + 2;
+            }
+
+            SDL_RenderGeometry(nw->renderer, NULL, verts, n, indices, num_indices);
+            free(indices);
+            free(verts);
+        }
+    }
+
+    push(vm, make_nil());
+    return true;
+}
+
+// Window.drawText(font, text, x, y, color)
+static bool native_window_draw_text(VM* vm, uint8_t argc) {
+    (void)argc;
+    int32_t color     = as_int(pop(vm));
+    float   y         = (float)as_float(pop(vm));
+    float   x         = (float)as_float(pop(vm));
+    Value   text_val  = pop(vm);
+    Value   font_val  = pop(vm);
+    ObjInstance* self = (ObjInstance*)as_obj(pop(vm));
+
+    NativeWindow* nw = get_native_window(self);
+    if (nw && nw->renderer && is_obj_type(font_val, OBJ_INSTANCE) && is_obj_type(text_val, OBJ_STRING)) {
+        TTF_Font* font  = get_native_font((ObjInstance*)as_obj(font_val));
+        ObjString* text = (ObjString*)as_obj(text_val);
+
+        if (font && text->length > 0) {
+            Uint8 r, g, b;
+            unpack_rgb_u8(color, &r, &g, &b);
+            SDL_Color fg = { r, g, b, 255 };
+
+            SDL_Surface* surf = TTF_RenderText_Blended(font, string_chars(text), (size_t)text->length, fg);
+            if (surf) {
+                SDL_Texture* tex = SDL_CreateTextureFromSurface(nw->renderer, surf);
+                float w = (float)surf->w;
+                float h = (float)surf->h;
+                SDL_DestroySurface(surf);
+
+                if (tex) {
+                    SDL_FRect dst = { x, y, w, h };
+                    SDL_RenderTexture(nw->renderer, tex, NULL, &dst);
+                    SDL_DestroyTexture(tex);
                 }
             }
-            glEnd();
         }
     }
 
@@ -260,4 +358,5 @@ void register_window_natives(ObjClass* klass) {
     vm_define_native(klass, "setTitle",    native_window_set_title);
     vm_define_native(klass, "drawLine",    native_window_draw_line);
     vm_define_native(klass, "fillPolygon", native_window_fill_polygon);
+    vm_define_native(klass, "drawText",    native_window_draw_text);
 }

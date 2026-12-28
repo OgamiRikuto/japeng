@@ -1,0 +1,18 @@
+// [TEST 1] 別の Enum 型の代入・比較は禁止
+bad1: Direction = Color.red;
+if (Direction.up == Color.red) [ "ng".println; ];
+
+// [TEST 2] 生の Integer との混同は禁止
+bad2: Direction = 0;
+if (Direction.up == 0) [ "ng".println; ];
+
+// [TEST 3] Enum 同士の算術演算は禁止
+bad3: Auto = Direction.up + Direction.down;
+
+// [TEST 4] インスタンス化は禁止
+bad4: Auto = Direction();
+
+// [TEST 5] 存在しないメンバの参照は禁止
+bad5: Auto = Direction.unknown;
+
+return 0;

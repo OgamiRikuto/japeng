@@ -1,0 +1,40 @@
+// 1. 基本参照とデフォルト初期化 (0)
+dir: Direction = Direction.up;
+defaultDir: Direction;
+"up={dir.toInteger}, default={defaultDir.toInteger}".println;
+
+// 2. 明示値と自動インクリメントの確認
+"left={Direction.left.toInteger}, right={Direction.right.toInteger}".println;
+"diag={Direction.diag.toInteger}, mask={Direction.mask.toInteger}, flag={Direction.flag.toInteger}".println;
+
+// 3. 比較演算 (==, !=) と再代入
+dir = Direction.right;
+if (dir == Direction.right and dir != Direction.up) [
+    "compare OK".println;
+];
+
+// 4. switch-case での分岐
+switch (dir) [
+    case (Direction.up, Direction.down) [
+        "vertical".println;
+    ]
+    case (Direction.left, Direction.right) [
+        "horizontal".println;
+    ]
+    default ()[
+        "other".println;
+    ];
+];
+
+// 5. .toInteger を使った配列添字アクセスと計算
+labels: List<String> = L["UP", "DOWN"];
+idx: Direction = Direction.down;
+"label={labels[idx.toInteger]}, calc={Direction.left.toInteger + Direction.flag.toInteger}".println;
+
+// 6. 別 Enum 型との独立性
+col: Color = Color.blue;
+if (col == Color.blue) [
+    "color OK".println;
+];
+
+return 0;

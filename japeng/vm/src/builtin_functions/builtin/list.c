@@ -217,6 +217,63 @@ static bool native_list_toString(VM* vm, uint8_t arg_count)
     return true;
 }
 
+static bool native_list_remove_at(VM* vm, uint8_t arg_count)
+{
+    if (arg_count != 1) return false;
+
+    Value idx_val  = pop(vm);
+    Value receiver = pop(vm);
+
+    ObjList* list = (ObjList*)as_obj(receiver);
+    int index = (int)as_int(idx_val);
+
+    if (index < 0 || (uint32_t)index >= list->size) {
+        error_runtime(ERR_INDEX_OUT_OF_BOUNDS, index, list->size);
+        return false;
+    }
+
+    Value removed = list->elements[index];
+    uint32_t tail_count = list->size - (uint32_t)index - 1;
+
+    if (tail_count > 0) {
+        memmove(&list->elements[index],
+                &list->elements[index + 1],
+                sizeof(Value) * tail_count);
+    }
+
+    list->size--;
+    list->elements[list->size] = make_nil();
+
+    push(vm, removed);
+    return true;
+}
+
+static bool native_list_reverse(VM* vm, uint8_t arg_count)
+{
+    if (arg_count != 0) {
+        error_runtime(ERR_WRONG_ARG_COUNT);
+        return false;
+    }
+
+    Value receiver = pop(vm);
+    ObjList* list = (ObjList*)as_obj(receiver);
+
+    if (list->size > 1) {
+        uint32_t left = 0;
+        uint32_t right = list->size - 1;
+        while (left < right) {
+            Value tmp = list->elements[left];
+            list->elements[left] = list->elements[right];
+            list->elements[right] = tmp;
+            left++;
+            right--;
+        }
+    }
+
+    push(vm, receiver);
+    return true;
+}
+
 void setup_list(VM* vm)
 {
     vm->class_list = vm_new_class(sym_List, vm->class_object);
@@ -230,6 +287,8 @@ void setup_list(VM* vm)
     vm_define_native(vm->class_list, "swap",   native_list_swap);
     vm_define_native(vm->class_list, "map",    native_list_map);
     vm_define_native(vm->class_list, "toString", native_list_toString);
+    vm_define_native(vm->class_list, "removeAt", native_list_remove_at);
+    vm_define_native(vm->class_list, "reverse", native_list_reverse);
 
     table_set(vm->globals, sym_List, make_obj((Obj*)vm->class_list));
 }

@@ -52,6 +52,8 @@ class List<Type> based Object:
     swap: Function = [ arg index1:Integer, index2: Integer; ];
     map<RetType>: Function = [ arg lambda: Function(Type; RetType); ret List<RetType>; ];
     toString: Function = [ ret String; ];
+    removeAt: Function = [ arg index: Integer; ret Type; ];
+    reverse: Function = [ ret List<Type>; ];
 
 interface Close:
     close: Function(;);

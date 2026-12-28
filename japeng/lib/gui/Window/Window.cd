@@ -1,3 +1,6 @@
+import "gui/Font";
+import "std/Math/Point";
+
 class Window based Object implements Close:
     ptr_hi: Integer;
     ptr_lo: Integer;
@@ -22,3 +25,4 @@ class Window based Object implements Close:
     // プリミティブ描画
     drawLine:    Function = [ arg x1: Float, y1: Float, x2: Float, y2: Float, color: Integer; ];
     fillPolygon: Function = [ arg points: List<Point>, color: Integer; ];
+    drawText:    Function = [ arg font: Font, text: String, x: Float, y: Float, color: Integer = 0xFFFFFF; ];

@@ -23,9 +23,13 @@ void register_error_natives(ObjClass* klass);
 void register_file_natives(ObjClass* klass);
 void register_clock_natives(ObjClass* klass);
 void register_random_natives(ObjClass* klass);
+void register_math_natives(ObjClass* klass);
 #ifndef __EMSCRIPTEN__
 void register_window_natives(ObjClass* klass);
 void register_input_natives(ObjClass* klass);
 void register_key_natives(ObjClass* klass);
+void register_mouse_natives(ObjClass* klass);
+void register_font_natives(ObjClass* klass);
+void register_sound_natives(ObjClass* klass);
 #endif
 #endif

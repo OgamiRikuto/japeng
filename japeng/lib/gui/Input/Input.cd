@@ -3,9 +3,17 @@ import "gui/Window";
 class Input based Object:
     win: Window;
 
-    init: Function = [ 
-        arg target: Window; 
-        win = target; 
+    init: Function = [
+        arg target: Window;
+        win = target;
     ];
-    isKeyDown:    Function = [ arg key: Integer; ret Boolean; ];
-    isKeyPressed: Function = [ arg key: Integer; ret Boolean; ];
+
+    isKeyDown:       Function = [ arg key: Key; ret Boolean; ];
+    isKeyPressed:    Function = [ arg key: Key; ret Boolean; ];
+
+    mouseX:          Function = [ ret Float; ];
+    mouseY:          Function = [ ret Float; ];
+    isMouseDown:     Function = [ arg button: Mouse; ret Boolean; ];
+    isMousePressed:  Function = [ arg button: Mouse; ret Boolean; ];
+    isMouseReleased: Function = [ arg button: Mouse; ret Boolean; ];
+    scrollY:         Function = [ ret Float; ];

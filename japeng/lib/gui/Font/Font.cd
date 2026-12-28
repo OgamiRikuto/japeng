@@ -1,0 +1,26 @@
+class Font based Object implements Close:
+    ptr_hi: Integer;
+    ptr_lo: Integer;
+
+    init: Function = [
+        arg nameOrPath: String, size: Integer;
+    ];
+
+    textWidth:  Function = [ arg text: String; ret Integer; ];
+    textHeight: Function = [ arg text: String; ret Integer; ];
+    close:      Function = [];
+
+    static normal: Function = [
+        arg size: Integer; ret Font;
+        return Font("sans", size);
+    ];
+
+    static bold: Function = [
+        arg size: Integer; ret Font;
+        return Font("bold", size);
+    ];
+
+    static mono: Function = [
+        arg size: Integer; ret Font;
+        return Font("mono", size);
+    ];

@@ -1,0 +1,48 @@
+import "gui/Window";
+import "gui/Font";
+import "std/Math/Point";
+import "gui/Graphics/Drawable";
+
+class Text based Object implements Drawable:
+    font: Font;
+    content: String;
+    pos: Point;
+    color: Integer;
+
+    init: Function = [
+        arg f: Font, text: String, x: Float, y: Float, c: Integer = 0xFFFFFF;
+        font = f;
+        content = text;
+        pos = Point(x, y);
+        color = c;
+    ];
+
+    setText: Function = [
+        arg text: String;
+        content = text;
+    ];
+
+    setPosition: Function = [
+        arg x: Float, y: Float;
+        pos = Point(x, y);
+    ];
+
+    setColor: Function = [
+        arg c: Integer;
+        color = c;
+    ];
+
+    width: Function = [
+        ret Integer;
+        return font.textWidth(content);
+    ];
+
+    height: Function = [
+        ret Integer;
+        return font.textHeight(content);
+    ];
+
+    draw: Function = [
+        arg win: Window;
+        win.drawText(font, content, pos.x, pos.y, color);
+    ];

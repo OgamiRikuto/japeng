@@ -1,0 +1,75 @@
+class Vec3 based Object:
+    x: Float;
+    y: Float;
+    z: Float;
+
+    init: Function = [
+        arg vx: Float = 0.0, vy: Float = 0.0, vz: Float = 0.0;
+        x = vx;
+        y = vy;
+        z = vz;
+    ];
+
+    add: Function = [
+        arg other: Vec3; ret Vec3;
+        return Vec3(x + other.x, y + other.y, z + other.z);
+    ];
+
+    sub: Function = [
+        arg other: Vec3; ret Vec3;
+        return Vec3(x - other.x, y - other.y, z - other.z);
+    ];
+
+    scale: Function = [
+        arg s: Float; ret Vec3;
+        return Vec3(x * s, y * s, z * s);
+    ];
+
+    dot: Function = [
+        arg other: Vec3; ret Float;
+        return (x * other.x) + (y * other.y) + (z * other.z);
+    ];
+
+    cross: Function = [
+        arg other: Vec3; ret Vec3;
+        return Vec3(
+            (y * other.z) - (z * other.y),
+            (z * other.x) - (x * other.z),
+            (x * other.y) - (y * other.x)
+        );
+    ];
+
+    length: Function = [
+        ret Float;
+        return Math.sqrt((x * x) + (y * y) + (z * z));
+    ];
+
+    normalize: Function = [
+        ret Vec3;
+        len: Float = self.length;
+        if (len <= 0.000001) [
+            return Vec3(0.0, 0.0, 0.0);
+        ];
+        return Vec3(x / len, y / len, z / len);
+    ];
+
+    rotateX: Function = [
+        arg rad: Float; ret Vec3;
+        c: Float = Math.cos(rad);
+        s: Float = Math.sin(rad);
+        return Vec3(x, (y * c) - (z * s), (y * s) + (z * c));
+    ];
+
+    rotateY: Function = [
+        arg rad: Float; ret Vec3;
+        c: Float = Math.cos(rad);
+        s: Float = Math.sin(rad);
+        return Vec3((x * c) + (z * s), y, (0.0 - (x * s)) + (z * c));
+    ];
+
+    rotateZ: Function = [
+        arg rad: Float; ret Vec3;
+        c: Float = Math.cos(rad);
+        s: Float = Math.sin(rad);
+        return Vec3((x * c) - (y * s), (x * s) + (y * c), z);
+    ];

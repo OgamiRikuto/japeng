@@ -1,0 +1,45 @@
+class Sound based Object implements Close:
+    ptr_hi: Integer;
+    ptr_lo: Integer;
+
+    init: Function = [
+        arg path: String;
+    ];
+
+    play:      Function = [];
+    stop:      Function = [];
+    setVolume: Function = [ arg volume: Float; ];
+    isPlaying: Function = [ ret Boolean; ];
+    close:     Function = [];
+
+    // ワンショット再生
+    static tone: Function = [
+        arg freq: Float, duration: Float, volume: Float = 0.3;
+    ];
+
+    static note: Function = [
+        arg n: Note, duration: Float, octave: Integer = 4, volume: Float = 0.3;
+    ];
+
+    static chord: Function = [
+        arg notes: List<Note>, duration: Float, octave: Integer = 4, volume: Float = 0.18;
+        notes.each [
+            arg n: Note;
+            Sound.note(n, duration, octave, volume);
+        ];
+    ];
+
+    // 持続再生（押している間鳴らし続け、noteOff で止める）
+    static toneOn: Function = [
+        arg freq: Float, volume: Float = 0.25;
+        ret Integer;
+    ];
+
+    static noteOn: Function = [
+        arg n: Note, octave: Integer = 4, volume: Float = 0.25;
+        ret Integer;
+    ];
+
+    static noteOff: Function = [
+        arg voiceId: Integer;
+    ];
